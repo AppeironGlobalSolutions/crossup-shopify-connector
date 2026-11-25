@@ -1,0 +1,32 @@
+{
+  "name": "crossup-shopify-connector",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Plantilla de conector para integrar una tienda Shopify con CrossUp por el conector custom, sin la app: catálogo, stock y órdenes sin datos del comprador.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AppeironGlobalSolutions/crossup-shopify-connector.git"
+  },
+  "scripts": {
+    "lint": "biome check src test",
+    "format": "biome check --write src test",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test",
+    "check": "bun run lint && bun run typecheck && bun run test",
+    "inspect": "bun run src/cli.ts inspect",
+    "snapshot": "bun run src/cli.ts snapshot",
+    "orders": "bun run src/cli.ts orders",
+    "changes": "bun run src/cli.ts changes",
+    "build:vercel": "bun run scripts/build-vercel.ts"
+  },
+  "dependencies": {
+    "@crossup/connector": "^0.1.0"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.3.14",
+    "@types/bun": "1.4.0",
+    "typescript": "5.9.3"
+  }
+}

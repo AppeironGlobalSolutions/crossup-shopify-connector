@@ -1,0 +1,280 @@
+{%- comment -%}
+  CrossUp · recomendaciones en tu tienda Shopify, por el conector custom.
+
+  En un bloque «Liquid personalizado» del editor del tema:
+    {% render 'crossup-recommendations', surface: 'pdp', key: 'spk_…', connection: 'cn_…' %}
+    {% render 'crossup-recommendations', surface: 'carousel', key: 'spk_…', connection: 'cn_…' %}
+
+  - surface: 'pdp' en la ficha de producto, 'carousel' en la página del carrito.
+  - key: tu clave de storefront (spk_…). Es pública: puede ir en el tema.
+  - connection: tu cn_….
+  Opcionales:
+  - title: el título del bloque (por defecto, «También te puede gustar»);
+  - button: el texto del botón (por defecto, «Agregar al carrito»);
+  - limit: cuántos productos (por defecto, 4);
+  - after_add: qué pasa después de agregar: 'cart' (va al carrito, por defecto),
+    'reload' (recarga la página) o 'none' (sólo dispara el evento crossup:added);
+  - base_url: otra URL de la API, por ejemplo la de pruebas;
+  - sdk_url: otra URL de @crossup/storefront, si lo servís vos.
+
+  - Los ids: la API de CrossUp habla en sus propios ids. El snippet traduce el
+    producto y las líneas del carrito con el id de Shopify, que es el mismo que
+    manda el conector.
+  - La venta: manda el token del carrito como cartId (sin la parte privada
+    ?key=), y el conector manda el mismo token con la orden.
+  - Privacidad: no lee ni manda datos del comprador. Si no aceptó las cookies de
+    análisis (la API de privacidad de Shopify), muestra las recomendaciones pero
+    no manda señales ni guarda nada en su navegador.
+{%- endcomment -%}
+{%- liquid
+  assign cu_surface = surface | default: 'pdp'
+  assign cu_title = title | default: 'También te puede gustar'
+  assign cu_button = button | default: 'Agregar al carrito'
+  assign cu_limit = limit | default: 4
+  assign cu_after_add = after_add | default: 'cart'
+  assign cu_sdk_url = sdk_url | default: 'https://cdn.jsdelivr.net/npm/@crossup/storefront@0.2/+esm'
+  assign cu_id = 'crossup-recs-' | append: cu_surface
+  assign cu_product_id = ''
+  if product
+    assign cu_product_id = product.id
+  endif
+-%}
+<section
+  class="crossup-recs"
+  id="{{ cu_id }}"
+  aria-label="{{ cu_title | escape }}"
+  data-surface="{{ cu_surface | escape }}"
+  data-key="{{ key | escape }}"
+  data-connection="{{ connection | escape }}"
+  data-product-id="{{ cu_product_id }}"
+  data-limit="{{ cu_limit }}"
+  data-after-add="{{ cu_after_add | escape }}"
+  data-button="{{ cu_button | escape }}"
+  data-base-url="{{ base_url | escape }}"
+  data-root="{{ routes.root_url | default: '/' }}"
+  data-locale="{{ request.locale.iso_code }}"
+  hidden
+>
+  <h2 class="crossup-recs__title">{{ cu_title | escape }}</h2>
+  <ul class="crossup-recs__list" role="list"></ul>
+</section>
+
+<style>
+  .crossup-recs { margin: 2rem 0; }
+  .crossup-recs__title { margin: 0 0 1rem; }
+  .crossup-recs__list {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 11rem), 1fr));
+    gap: 1rem;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .crossup-recs__card { display: flex; flex-direction: column; gap: 0.5rem; }
+  .crossup-recs__link { color: inherit; text-decoration: none; display: flex; flex-direction: column; gap: 0.5rem; }
+  .crossup-recs__image { aspect-ratio: 1; width: 100%; object-fit: cover; border-radius: var(--crossup-radius, 0.5rem); background: rgba(0, 0, 0, 0.04); }
+  .crossup-recs__name { font-size: 0.95rem; line-height: 1.3; }
+  .crossup-recs__price { font-weight: 600; }
+  .crossup-recs__price s { font-weight: 400; opacity: 0.6; margin-left: 0.4rem; }
+  .crossup-recs__add { margin-top: auto; }
+</style>
+
+<script type="module">
+  import { createStorefront } from {{ cu_sdk_url | json }};
+
+  const root = document.getElementById({{ cu_id | json }});
+  const cfg = { ...(root?.dataset ?? {}) };
+  // routes.root_url es «/» o «/en», sin barra al final en los idiomas que no son el principal.
+  if (cfg.root && !cfg.root.endsWith("/")) cfg.root = `${cfg.root}/`;
+
+  // Las cookies de análisis, con la API de privacidad de Shopify. Sin la API, no
+  // hay banner que respetar.
+  const analyticsAllowed = () =>
+    new Promise((resolve) => {
+      const shopify = window.Shopify;
+      if (typeof shopify?.loadFeatures !== "function") return resolve(true);
+      const decide = () => {
+        const privacy = window.Shopify?.customerPrivacy;
+        resolve(typeof privacy?.analyticsProcessingAllowed === "function" ? privacy.analyticsProcessingAllowed() === true : true);
+      };
+      const timer = setTimeout(decide, 3000);
+      try {
+        shopify.loadFeatures([{ name: "consent-tracking-api", version: "0.1" }], () => {
+          clearTimeout(timer);
+          decide();
+        });
+      } catch {
+        clearTimeout(timer);
+        decide();
+      }
+    });
+
+  const readCart = async () => {
+    try {
+      const response = await fetch(`${cfg.root}cart.js`, { credentials: "same-origin", headers: { Accept: "application/json" } });
+      if (!response.ok) return { token: "", items: [] };
+      const cart = await response.json();
+      const items = Array.isArray(cart.items) ? cart.items : [];
+      // El token sin la parte privada (?key=…) es el mismo que trae la orden. Se
+      // declara recién con el carrito con algo: antes no hay venta que atar.
+      const token = items.length > 0 ? String(cart.token ?? "").split("?")[0] : "";
+      return { token, items };
+    } catch {
+      return { token: "", items: [] };
+    }
+  };
+
+  const language = (cfg.locale || document.documentElement.lang || "es").slice(0, 2).toLowerCase();
+  // Con el país, la moneda sale como la ve el comprador («$ 9.900,00» y no «9900,00 ARS»).
+  const country = window.Shopify?.country;
+  const locale = cfg.locale && !cfg.locale.includes("-") && country ? `${cfg.locale}-${country}` : cfg.locale || undefined;
+  const text = (localized) => {
+    if (!localized || typeof localized !== "object") return "";
+    return localized[language] ?? Object.values(localized)[0] ?? "";
+  };
+  const money = (price) => {
+    if (!price?.amount) return "";
+    try {
+      return new Intl.NumberFormat(locale, { style: "currency", currency: price.currency }).format(Number(price.amount));
+    } catch {
+      return `${price.amount} ${price.currency}`;
+    }
+  };
+
+  // La variante que se recomendó o, si no viene, la primera que se puede vender.
+  const pickVariant = (result) => {
+    const variants = result.product?.variants ?? [];
+    const sellable = new Set((result.product?.availability ?? []).filter((a) => a.sellable === "sellable").map((a) => a.variant_id));
+    return variants.find((v) => v.variant_id === result.variant_id && sellable.has(v.variant_id))
+      ?? variants.find((v) => sellable.has(v.variant_id));
+  };
+
+  const start = async () => {
+    if (!root || !cfg.key || !cfg.connection) return;
+    const consent = await analyticsAllowed();
+    let cart = await readCart();
+    const crossup = createStorefront({
+      apiKey: cfg.key,
+      connectionId: cfg.connection,
+      ...(cfg.baseUrl ? { baseUrl: cfg.baseUrl } : {}),
+      // Sin consentimiento: nada guardado en el navegador, sin contexto y sin carrito.
+      persistVisitor: consent,
+      ...(consent ? {} : { visitor: false, context: false }),
+      cartId: () => (consent && cart.token) || undefined,
+    });
+    const track = consent ? crossup.track : undefined;
+
+    // El carrito en ids de CrossUp: cada línea se traduce con el id de Shopify.
+    const canonicalCart = async () => {
+      const lines = await Promise.all(
+        cart.items.map(async (line) => {
+          const product = await crossup.tryGetCatalogItemByExternalId(String(line.product_id));
+          const variant = product?.variants.find((v) => v.external_id === String(line.variant_id));
+          return product && variant ? { item_id: product.item.item_id, variant_id: variant.variant_id, quantity: line.quantity } : undefined;
+        }),
+      );
+      return lines.filter(Boolean);
+    };
+
+    const onProduct = cfg.surface === "pdp";
+    let contextItemId;
+    if (onProduct) {
+      if (!cfg.productId) return;
+      contextItemId = await crossup.tryResolveItemId(cfg.productId);
+      // Todavía no está en CrossUp: entra con la próxima corrida del conector.
+      if (!contextItemId) return;
+    }
+    const cartItems = await canonicalCart();
+    if (!onProduct && cartItems.length === 0) return;
+
+    const decision = await crossup.tryGetRecommendations({
+      surface: onProduct ? "pdp" : "carousel",
+      placementKey: onProduct ? "shopify-pdp" : "shopify-cart",
+      ...(contextItemId ? { contextItemId } : {}),
+      cartItems,
+    });
+    const results = (decision?.results ?? []).filter((result) => result.product && pickVariant(result)).slice(0, Number(cfg.limit) || 4);
+    if (!decision || results.length === 0) return;
+
+    const list = root.querySelector(".crossup-recs__list");
+    for (const result of results) {
+      const item = result.product.item;
+      const variant = pickVariant(result);
+      const signal = { variantId: variant.variant_id, position: result.position };
+      const url = text(item.urls) || `${cfg.root}products/${text(item.handles)}`;
+
+      const card = document.createElement("li");
+      card.className = "crossup-recs__card";
+      const link = document.createElement("a");
+      link.className = "crossup-recs__link";
+      link.href = url;
+      if (item.primary_media?.url) {
+        const image = document.createElement("img");
+        image.className = "crossup-recs__image";
+        image.src = item.primary_media.url;
+        image.alt = text(item.primary_media.alt) || text(item.title);
+        image.loading = "lazy";
+        link.append(image);
+      }
+      const name = document.createElement("span");
+      name.className = "crossup-recs__name";
+      name.textContent = text(item.title);
+      const price = document.createElement("span");
+      price.className = "crossup-recs__price";
+      price.textContent = money(variant.promotional_price ?? variant.price);
+      if (variant.promotional_price && variant.price) {
+        const before = document.createElement("s");
+        before.textContent = money(variant.price);
+        price.append(before);
+      }
+      link.append(name, price);
+      link.addEventListener("click", () => track?.click(decision, result, signal));
+
+      const add = document.createElement("button");
+      add.type = "button";
+      add.className = "crossup-recs__add button button--secondary";
+      add.textContent = cfg.button;
+      add.addEventListener("click", async () => {
+        add.disabled = true;
+        try {
+          const response = await fetch(`${cfg.root}cart/add.js`, {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json", Accept: "application/json" },
+            body: JSON.stringify({ items: [{ id: Number(variant.external_id), quantity: 1 }] }),
+          });
+          if (!response.ok) throw new Error(`cart/add ${response.status}`);
+          // El carrito ya tiene algo: la señal sale con su token, que es lo que ata la venta.
+          cart = await readCart();
+          track?.addToCart(decision, result, { ...signal, quantity: 1 });
+          await crossup.flush();
+          if (cfg.afterAdd === "reload") window.location.reload();
+          else if (cfg.afterAdd === "none") root.dispatchEvent(new CustomEvent("crossup:added", { bubbles: true, detail: { variantId: variant.external_id } }));
+          else window.location.href = `${cfg.root}cart`;
+        } catch {
+          add.disabled = false;
+        }
+      });
+
+      card.append(link, add);
+      list.append(card);
+    }
+
+    root.hidden = false;
+    const seen = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) {
+        track?.impression(decision);
+        seen.disconnect();
+      }
+    }, { threshold: 0.5 });
+    seen.observe(root);
+
+    if (!onProduct) {
+      for (const checkout of document.querySelectorAll('[name="checkout"], a[href$="/checkout"]')) {
+        checkout.addEventListener("click", () => track?.checkoutStarted(decision), { once: true });
+      }
+    }
+  };
+
+  start();
+</script>

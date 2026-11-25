@@ -1,0 +1,11 @@
+node_modules/
+dist/
+out/
+.env
+.env.*
+!.env.example
+.shopify/
+*.log
+
+# Salida de `bun run build:vercel` (Build Output API)
+.vercel

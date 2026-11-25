@@ -1,0 +1,169 @@
+# crossup-shopify-connector
+
+Integrá tu tienda Shopify con [CrossUp](https://crossup.ai) por tu cuenta, sin
+la app: esta plantilla trae el conector que carga tu catálogo y tus órdenes, y
+el snippet del tema que muestra las recomendaciones y ata cada venta.
+
+| Mitad | Qué hace | Dónde corre |
+|---|---|---|
+| Conector (`src/`) | Lee colecciones, productos, variantes, stock y órdenes de Shopify y los manda a CrossUp | Vercel, con dos crons, o cualquier servidor con Bun o Node |
+| Snippet (`theme/snippets/`) | Pide la recomendación, la muestra, agrega al carrito y avisa cada señal | Tu tema |
+
+La guía con capturas y el porqué de cada paso:
+[docs.crossup.ai · Tu tienda Shopify](https://docs.crossup.ai/es/conectores/tienda-shopify).
+
+## Lo que vas a necesitar
+
+- Una cuenta en el admin de CrossUp.
+- Ser dueño de la organización de Shopify de tu tienda, o tener el rol
+  **App developer** en ella.
+- [Bun](https://bun.sh) 1.3 o más nuevo, para probar en tu máquina.
+- Una cuenta de Vercel, si querés que corra solo.
+
+## 1 · CrossUp: tu conexión y tus claves
+
+1. En el admin, **Integración directa**: dá de alta tu tienda. Te queda el
+   `connection_id` (`cn_…`).
+2. En el paso 3, **Emitir token del conector**: la clave `cct_…` se ve una sola
+   vez. Va en `CROSSUP_CONNECTOR_TOKEN`.
+3. En **API & agentes → Tu clave pública**, sumá tus dominios (el de tu tienda y
+   `tu-tienda.myshopify.com`) y generá la clave de storefront (`spk_…`). Es
+   pública: va en el tema.
+
+## 2 · Shopify: la app de tu organización
+
+El conector lee tu tienda con la Admin API, con un token que pide por *client
+credentials*. Ese camino sólo funciona si la app y la tienda son de la misma
+organización: por eso la app es tuya, no de CrossUp.
+
+1. En el Dev Dashboard de Shopify, creá una app.
+2. Scopes: `read_products`, `read_inventory`, `read_locations` y `read_orders`.
+   Sumá `read_all_orders` para traer órdenes de hace más de 60 días.
+3. Instalala en tu tienda.
+4. Copiá el **client ID** y la **clave secreta**: van en `SHOPIFY_CLIENT_ID` y
+   `SHOPIFY_CLIENT_SECRET`.
+
+Ningún scope es de clientes. Las consultas no piden nombre, mail, teléfono,
+dirección, notas ni IP de nadie, y un test lo verifica (`test/queries.test.ts`).
+
+## 3 · Probalo en tu máquina
+
+```bash
+bun install
+cp .env.example .env                      # completá las variables
+bun run inspect                           # token, tienda y totales
+bun run snapshot                          # el catálogo en seco: lo lee, lo mapea y lo valida
+bun run snapshot -- --send                # lo manda a CrossUp
+bun run orders -- --since=2026-01-01 --send   # las órdenes desde esa fecha
+```
+
+Sin `--send` no se manda nada. Lo que se imprime son conteos, nunca una orden.
+
+## 4 · Que corra solo, en Vercel
+
+[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2FAppeironGlobalSolutions%2Fcrossup-shopify-connector&project-name=crossup-shopify-connector&repository-name=crossup-shopify-connector&env=SHOPIFY_SHOP,SHOPIFY_CLIENT_ID,SHOPIFY_CLIENT_SECRET,CROSSUP_CONNECTION_ID,CROSSUP_CONNECTOR_TOKEN,CRON_SECRET&envDescription=Tu%20tienda%2C%20tu%20app%20de%20Shopify%20y%20tu%20conexi%C3%B3n%20de%20CrossUp&envLink=https%3A%2F%2Fgithub.com%2FAppeironGlobalSolutions%2Fcrossup-shopify-connector%23variables)
+
+El botón copia este repo a tu GitHub, te pide las seis variables obligatorias y
+lo despliega. `CRON_SECRET` es cualquier texto largo al azar, por ejemplo la
+salida de `openssl rand -hex 32`.
+
+A mano es lo mismo:
+
+1. Importá este repo en Vercel. `vercel.json` ya dice cómo se instala y se
+   arma: no hay que tocar nada más.
+2. En **Settings → Environment Variables**, cargá en **Production** las
+   [variables](#variables), con `CRON_SECRET` incluida.
+3. Deployá. Quedan dos crons:
+
+| Cron | Cuándo | Qué hace |
+|---|---|---|
+| `/api/cron/sync` | Cada hora, en el minuto 17 | Los productos que cambiaron en las últimas dos horas (con variantes y stock) y las órdenes actualizadas desde ayer |
+| `/api/cron/snapshot` | Todos los días a las 06:47 UTC | El catálogo entero; da de baja lo que borraste en Shopify |
+
+¿No querés esperar a la primera corrida? En **Settings → Cron Jobs**, **Run**.
+Las funciones contestan 401 sin el `Bearer` de `CRON_SECRET`, y cualquier otra
+ruta da 404.
+
+## 5 · El snippet en tu tema
+
+1. **Tienda online → Temas → Duplicar**: trabajá sobre la copia.
+2. **Editar código → Snippets → Agregar un snippet nuevo**
+   `crossup-recommendations`, y pegá `theme/snippets/crossup-recommendations.liquid`.
+3. En el editor del tema, un bloque **Liquid personalizado** en la plantilla de
+   producto y otro en la del carrito:
+
+```liquid
+{% render 'crossup-recommendations', surface: 'pdp', key: 'spk_…', connection: 'cn_…' %}
+{% render 'crossup-recommendations', surface: 'carousel', key: 'spk_…', connection: 'cn_…' %}
+```
+
+Opcionales: `title`, `button`, `limit`, `after_add` (`cart`, `reload` o
+`none`), `base_url` y `sdk_url`. El snippet carga `@crossup/storefront` desde
+jsDelivr e inserta los textos como texto, nunca como HTML.
+
+- **Los ids:** la API de CrossUp habla en sus propios ids. El snippet traduce
+  el producto y las líneas del carrito con el id de Shopify, que es el mismo que
+  manda el conector. No hay nada que configurar.
+- **Lo que muestra:** sólo productos que se pueden comprar, con su precio y su
+  precio de antes si están en oferta.
+- **Privacidad:** no lee datos del comprador. Si no aceptó las cookies de
+  análisis (la [API de privacidad de Shopify](https://shopify.dev/docs/api/customer-privacy)),
+  muestra las recomendaciones pero no manda señales ni guarda nada en su
+  navegador.
+
+## Cómo se ata la venta
+
+El snippet manda el token del carrito de Shopify como `cartId`, sin la parte
+privada (`?key=…`). Cuando entra la orden, el conector manda ese mismo token en
+`external_references.cart_id`, y CrossUp cruza la orden con lo que el comprador
+sumó desde una recomendación. No hay que configurar nada.
+
+Una venta queda sin atribuir si el comprador no aceptó las cookies de análisis:
+sin su permiso no sale la señal que la ata.
+
+## Variables
+
+| Variable | Qué es | Por defecto |
+|---|---|---|
+| `SHOPIFY_SHOP` | El handle de `tu-tienda.myshopify.com` | obligatoria |
+| `SHOPIFY_CLIENT_ID` | El client ID de tu app (secreta) | obligatoria |
+| `SHOPIFY_CLIENT_SECRET` | La clave secreta de tu app (secreta) | obligatoria |
+| `SHOPIFY_LANGUAGE` | El idioma de tus textos: `es`, `pt` o `en` | `es` |
+| `SHOPIFY_CURRENCY` | La moneda de tus precios | la de tu tienda |
+| `SHOPIFY_STOREFRONT_DOMAIN` | Tu dominio público, para las URL de producto | el principal de tu tienda |
+| `SHOPIFY_API_VERSION` | La versión de la Admin API | `2026-10` |
+| `CROSSUP_CONNECTION_ID` | Tu `cn_…` | obligatoria para mandar |
+| `CROSSUP_CONNECTOR_TOKEN` | Tu `cct_…` (secreta) | obligatoria para mandar |
+| `CROSSUP_BASE_URL` | La URL del conector custom de CrossUp | `https://salespilot.crossup.ai` |
+| `CRON_SECRET` | La que Vercel manda como `Bearer` a los crons (secreta) | obligatoria en Vercel |
+
+## Lo que manda
+
+- **Catálogo:** cada colección como categoría, cada producto como ítem, cada
+  variante con su precio y una disponibilidad por variante. Los ids son la
+  parte numérica de los GID de Shopify: si un día pasás a la app de CrossUp,
+  tus productos conservan sus ids.
+- **Órdenes:** líneas, totales, estados y el carrito, sin ningún campo del
+  comprador.
+- **Si algo falla, no se da de baja nada:** el catálogo se lee entero antes de
+  abrir el snapshot, y un snapshot vacío no se cierra.
+
+## Desarrollo
+
+```bash
+bun run check          # Biome, tsc y los tests
+bun run build:vercel   # arma .vercel/output: las dos funciones y sus crons
+```
+
+## In English
+
+A template to connect a Shopify store to CrossUp on your own, without the
+CrossUp app. Create an app in your store's own Shopify organization (client
+credentials), register the store in the CrossUp admin (`cn_…`, `cct_…`,
+`spk_…`), deploy this repo to Vercel with the variables above, and add
+`theme/snippets/crossup-recommendations.liquid` to your theme. Full guide:
+[docs.crossup.ai · Your Shopify store](https://docs.crossup.ai/en/conectores/tienda-shopify).
+
+## Licencia
+
+MIT.

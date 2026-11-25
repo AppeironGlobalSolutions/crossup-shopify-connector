@@ -1,0 +1,78 @@
+/** Lo que el conector necesita saber de la tienda. Nada de esto es secreto. */
+export interface ShopifyConfig {
+  /** El handle de `<handle>.myshopify.com`. */
+  shop: string;
+  apiVersion: string;
+  /** Dominio público de la tienda. Si falta, sale de Shopify (`primaryDomain`). */
+  storefrontDomain?: string;
+  /** Idioma de los textos: Shopify manda uno solo por respuesta. */
+  language: string;
+  /** Moneda de la tienda. Si falta, sale de Shopify (`currencyCode`). */
+  currency?: string;
+}
+
+type Env = Record<string, string | undefined>;
+
+export function shopifyConfig(env: Env = process.env): ShopifyConfig {
+  const shop = (env.SHOPIFY_SHOP ?? "").trim().replace(/\.myshopify\.com$/, "");
+  if (!shop) {
+    throw new Error("Falta SHOPIFY_SHOP: el handle de tu-tienda.myshopify.com.");
+  }
+  return {
+    shop,
+    apiVersion: env.SHOPIFY_API_VERSION?.trim() || "2026-10",
+    storefrontDomain: env.SHOPIFY_STOREFRONT_DOMAIN?.trim() || undefined,
+    language: env.SHOPIFY_LANGUAGE?.trim() || "es",
+    currency: env.SHOPIFY_CURRENCY?.trim().toUpperCase() || undefined,
+  };
+}
+
+export interface Credentials {
+  clientId: string;
+  clientSecret: string;
+}
+
+/**
+ * Las credenciales de tu app de Shopify (la del Dev Dashboard de tu
+ * organización). Salen de las variables y nunca se imprimen.
+ */
+export function readCredentials(env: Env = process.env): Credentials {
+  const clientId = env.SHOPIFY_CLIENT_ID?.trim() ?? "";
+  const clientSecret = env.SHOPIFY_CLIENT_SECRET?.trim() ?? "";
+  if (!clientId || !clientSecret) {
+    throw new Error(
+      "Faltan SHOPIFY_CLIENT_ID y SHOPIFY_CLIENT_SECRET: el client ID y la clave secreta de tu app.",
+    );
+  }
+  return { clientId, clientSecret };
+}
+
+/** La conexión custom en CrossUp. Sólo hace falta para mandar (`--send`). */
+export interface CrossupConfig {
+  baseUrl: string;
+  connectionId: string;
+  token: string;
+}
+
+/** La URL pública del conector custom de CrossUp. */
+export const DEFAULT_CROSSUP_BASE_URL = "https://salespilot.crossup.ai";
+
+/**
+ * La conexión custom: el `cn_…` y el `cct_…` que emitiste en el admin de
+ * CrossUp. El token nunca se imprime.
+ */
+export function crossupConfig(env: Env = process.env): CrossupConfig {
+  const baseUrl = env.CROSSUP_BASE_URL?.trim() || DEFAULT_CROSSUP_BASE_URL;
+  const connectionId = env.CROSSUP_CONNECTION_ID?.trim() ?? "";
+  const token = env.CROSSUP_CONNECTOR_TOKEN?.trim() ?? "";
+  const missing = [
+    ["CROSSUP_CONNECTION_ID", connectionId],
+    ["CROSSUP_CONNECTOR_TOKEN", token],
+  ]
+    .filter(([, value]) => !value)
+    .map(([name]) => name);
+  if (missing.length > 0) {
+    throw new Error(`Para mandar a CrossUp faltan: ${missing.join(", ")}.`);
+  }
+  return { baseUrl, connectionId, token };
+}
