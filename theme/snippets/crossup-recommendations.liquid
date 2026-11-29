@@ -141,10 +141,16 @@
     }
   };
 
-  // La variante que se recomendó o, si no viene, la primera que se puede vender.
+  // `availability[].sellable` es un texto abierto de la API de recomendaciones (in_stock,
+  // out_of_stock, preorder, backorder, unknown...). Se ofrece sólo lo que dice que hoy se puede
+  // comprar; un valor que no está acá no se ofrece. Ojo: `sellable` / `unsellable` es el
+  // vocabulario del conector al mandar el catálogo, no el que devuelve esta API.
+  const PURCHASABLE = new Set(["in_stock", "backorder", "preorder"]);
+
+  // La variante que se recomendó o, si no viene, la primera que se puede comprar.
   const pickVariant = (result) => {
     const variants = result.product?.variants ?? [];
-    const sellable = new Set((result.product?.availability ?? []).filter((a) => a.sellable === "sellable").map((a) => a.variant_id));
+    const sellable = new Set((result.product?.availability ?? []).filter((a) => PURCHASABLE.has(a.sellable)).map((a) => a.variant_id));
     return variants.find((v) => v.variant_id === result.variant_id && sellable.has(v.variant_id))
       ?? variants.find((v) => sellable.has(v.variant_id));
   };
