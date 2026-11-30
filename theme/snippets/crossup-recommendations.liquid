@@ -1,25 +1,63 @@
 {%- comment -%}
   CrossUp · recomendaciones en tu tienda Shopify, por el conector custom.
 
-  En un bloque «Liquid personalizado» del editor del tema:
+  Los momentos, con una sola línea en el tema (en theme.liquid, antes de </body>):
+    {% render 'crossup-recommendations', moments: 'pdp,cart,carousel', key: 'spk_…', connection: 'cn_…' %}
+
+  - moments: qué momentos atiende, separados por coma:
+    - pdp: una lista en la caja de compra de la ficha («¡No te lo pierdas!»);
+    - cart: un popup al agregar al carrito; el carrito lateral del tema se abre al cerrarlo;
+    - carousel: las recomendaciones dentro del carrito lateral y en la página del carrito.
+  - key: tu clave de storefront (spk_…). Es pública: puede ir en el tema.
+  - connection: tu cn_….
+  Dónde va cada uno. Los valores por defecto son los del tema Hyper:
+  - pdp_anchor y pdp_position: la lista de la ficha (por defecto, '.product__block--buy_buttons'
+    y 'beforeend', al final de los botones de compra). Sin pdp_anchor, va donde está el snippet;
+  - drawer: el carrito lateral del tema (por defecto, 'cart-drawer');
+  - drawer_anchor: el bloque de recomendaciones del carrito lateral. CrossUp lo reemplaza
+    cuando tiene qué recomendar (por defecto, 'cart-drawer-products-recommendation');
+  - cart_anchor: en la página del carrito, la lista va después de esto (por defecto, '.cart__form');
+  - added_event: el evento que dispara el tema al agregar (por defecto, 'product-ajax:added').
+  Textos: pdp_title, popup_title, popup_button, popup_close, cart_title y cart_button.
+  - placement: el prefijo de cada pedido (por defecto, 'shopify': shopify-pdp, shopify-add-to-cart,
+    shopify-carousel-drawer y shopify-carousel-page).
+  Combos: si la ficha o el popup reciben un combo de CrossUp, se dibuja el combo en vez de la
+  lista: cada producto con su casilla y su variante, el total de lo que se suma y un botón que
+  agrega todo junto. El producto de la ficha va con la variante elegida en el formulario del
+  tema, y lo que ya está en el carrito queda marcado y no se vuelve a agregar. El descuento del
+  combo no se muestra: la API no lo trae y Shopify no lo aplicaría solo.
+  Textos: combo_title, combo_popup_title, combo_button y combo_close.
+
+  Un solo momento, donde se pone el snippet (en un bloque «Liquid personalizado»):
     {% render 'crossup-recommendations', surface: 'pdp', key: 'spk_…', connection: 'cn_…' %}
     {% render 'crossup-recommendations', surface: 'carousel', key: 'spk_…', connection: 'cn_…' %}
 
   - surface: 'pdp' en la ficha de producto, 'carousel' en la página del carrito.
-  - key: tu clave de storefront (spk_…). Es pública: puede ir en el tema.
-  - connection: tu cn_….
   Opcionales:
-  - title: el título del bloque (por defecto, «También te puede gustar»);
-  - button: el texto del botón (por defecto, «Agregar al carrito»);
+  - mode: 'block' (por defecto) dibuja un bloque propio. 'native', sólo en la ficha, ocupa el
+    lugar de las recomendaciones del tema y usa sus tarjetas; si CrossUp no tiene qué
+    recomendar, queda lo del tema;
+  - native_target: el bloque de recomendaciones del tema (por defecto, product-recommendations);
+  - native_card: la tarjeta de producto del tema (por defecto, .product-card);
+  - title: el título del bloque propio (por defecto, «También te puede gustar»);
+  - button: el texto del botón del bloque propio (por defecto, «Agregar al carrito»);
   - limit: cuántos productos (por defecto, 4);
-  - after_add: qué pasa después de agregar: 'cart' (va al carrito, por defecto),
-    'reload' (recarga la página) o 'none' (sólo dispara el evento crossup:added);
+  - after_add: qué pasa después de agregar desde el bloque propio o la lista de la ficha:
+    'drawer' (por defecto: abre el carrito lateral del tema si lo conoce y, si no, va al
+    carrito), 'cart' (va al carrito), 'reload' (recarga la página) o 'none' (sólo dispara el
+    evento crossup:added);
+  - badge: un texto chico al lado del título, para una vista previa;
   - base_url: otra URL de la API, por ejemplo la de pruebas;
   - sdk_url: otra URL de @crossup/storefront, si lo servís vos.
 
   - Los ids: la API de CrossUp habla en sus propios ids. El snippet traduce el
     producto y las líneas del carrito con el id de Shopify, que es el mismo que
     manda el conector.
+  - El carrito: lo que ya está en el carrito no se recomienda nunca, y lo que se
+    agrega sale de las recomendaciones.
+  - El diseño: los colores, la letra y los botones salen del tema.
+  - El modo nativo pide las tarjetas al buscador del tema (q=id:…), así que salen
+    igual que en una colección: precios, cuotas, variantes y botones del tema.
   - La venta: manda el token del carrito como cartId (sin la parte privada
     ?key=), y el conector manda el mismo token con la orden.
   - Privacidad: no lee ni manda datos del comprador. Si no aceptó las cookies de
@@ -28,12 +66,36 @@
 {%- endcomment -%}
 {%- liquid
   assign cu_surface = surface | default: 'pdp'
+  assign cu_moments = moments | default: ''
+  assign cu_mode = mode | default: 'block'
   assign cu_title = title | default: 'También te puede gustar'
   assign cu_button = button | default: 'Agregar al carrito'
   assign cu_limit = limit | default: 4
-  assign cu_after_add = after_add | default: 'cart'
+  assign cu_after_add = after_add | default: 'drawer'
+  assign cu_native_target = native_target | default: 'product-recommendations'
+  assign cu_native_card = native_card | default: '.product-card'
+  assign cu_added_event = added_event | default: 'product-ajax:added'
+  assign cu_pdp_title = pdp_title | default: '¡No te lo pierdas!'
+  assign cu_pdp_anchor = pdp_anchor | default: '.product__block--buy_buttons'
+  assign cu_pdp_position = pdp_position | default: 'beforeend'
+  assign cu_popup_title = popup_title | default: 'Completá tu compra'
+  assign cu_popup_button = popup_button | default: 'Lo quiero'
+  assign cu_popup_close = popup_close | default: 'Seguir comprando'
+  assign cu_cart_title = cart_title | default: ''
+  assign cu_cart_button = cart_button | default: 'Agregar'
+  assign cu_combo_title = combo_title | default: 'Llevá el combo completo'
+  assign cu_combo_popup_title = combo_popup_title | default: 'Completá tu combo'
+  assign cu_combo_button = combo_button | default: 'Agregar combo al carrito'
+  assign cu_combo_close = combo_close | default: 'No, gracias'
+  assign cu_drawer = drawer | default: 'cart-drawer'
+  assign cu_drawer_anchor = drawer_anchor | default: 'cart-drawer-products-recommendation'
+  assign cu_cart_anchor = cart_anchor | default: '.cart__form'
+  assign cu_placement = placement | default: 'shopify'
   assign cu_sdk_url = sdk_url | default: 'https://cdn.jsdelivr.net/npm/@crossup/storefront@0.2/+esm'
   assign cu_id = 'crossup-recs-' | append: cu_surface
+  if cu_moments != blank
+    assign cu_id = 'crossup-moments'
+  endif
   assign cu_product_id = ''
   if product
     assign cu_product_id = product.id
@@ -44,18 +106,45 @@
   id="{{ cu_id }}"
   aria-label="{{ cu_title | escape }}"
   data-surface="{{ cu_surface | escape }}"
+  data-moments="{{ cu_moments | escape }}"
+  data-mode="{{ cu_mode | escape }}"
   data-key="{{ key | escape }}"
   data-connection="{{ connection | escape }}"
   data-product-id="{{ cu_product_id }}"
+  data-template="{{ template.name | escape }}"
   data-limit="{{ cu_limit }}"
   data-after-add="{{ cu_after_add | escape }}"
   data-button="{{ cu_button | escape }}"
+  data-native-target="{{ cu_native_target | escape }}"
+  data-native-card="{{ cu_native_card | escape }}"
+  data-added-event="{{ cu_added_event | escape }}"
+  data-pdp-title="{{ cu_pdp_title | escape }}"
+  data-pdp-anchor="{{ cu_pdp_anchor | escape }}"
+  data-pdp-position="{{ cu_pdp_position | escape }}"
+  data-popup-title="{{ cu_popup_title | escape }}"
+  data-popup-button="{{ cu_popup_button | escape }}"
+  data-popup-close="{{ cu_popup_close | escape }}"
+  data-cart-title="{{ cu_cart_title | escape }}"
+  data-cart-button="{{ cu_cart_button | escape }}"
+  data-combo-title="{{ cu_combo_title | escape }}"
+  data-combo-popup-title="{{ cu_combo_popup_title | escape }}"
+  data-combo-button="{{ cu_combo_button | escape }}"
+  data-combo-close="{{ cu_combo_close | escape }}"
+  data-drawer="{{ cu_drawer | escape }}"
+  data-drawer-anchor="{{ cu_drawer_anchor | escape }}"
+  data-cart-anchor="{{ cu_cart_anchor | escape }}"
+  data-placement="{{ cu_placement | escape }}"
+  data-money-format="{{ shop.money_format | strip_html | escape }}"
+  data-badge="{{ badge | escape }}"
   data-base-url="{{ base_url | escape }}"
   data-root="{{ routes.root_url | default: '/' }}"
   data-locale="{{ request.locale.iso_code }}"
   hidden
 >
-  <h2 class="crossup-recs__title">{{ cu_title | escape }}</h2>
+  <h2 class="crossup-recs__title">
+    {{- cu_title | escape -}}
+    {%- if badge != blank %} <small class="crossup-recs__badge">{{ badge | escape }}</small>{% endif -%}
+  </h2>
   <ul class="crossup-recs__list" role="list"></ul>
 </section>
 
@@ -77,6 +166,184 @@
   .crossup-recs__price { font-weight: 600; }
   .crossup-recs__price s { font-weight: 400; opacity: 0.6; margin-left: 0.4rem; }
   .crossup-recs__add { margin-top: auto; }
+  .crossup-recs__badge { font-size: 0.7rem; font-weight: 500; letter-spacing: 0; text-transform: none; padding: 0.15rem 0.5rem; border-radius: 999px; background: #fde68a; color: #78350f; vertical-align: middle; }
+
+  /* Los momentos. Los colores, la letra y los botones salen del tema (--cu-*). */
+  .cu-ui { font-family: var(--cu-font, inherit); color: var(--cu-fg, inherit); line-height: 1.4; }
+  .cu-ui *, .cu-ui *::before, .cu-ui *::after { box-sizing: border-box; }
+  .cu-ui button { font: inherit; }
+  .cu-ui a { color: inherit; text-decoration: none; }
+  .cu-ui img { display: block; max-width: 100%; }
+  .cu-ui ul { list-style: none; margin: 0; padding: 0; }
+  .cu-icon { display: inline-flex; line-height: 0; }
+  .cu-ui :focus-visible { outline: 2px solid var(--cu-fg); outline-offset: 2px; }
+  .cu-ui :focus:not(:focus-visible) { outline: none; }
+  .cu-out { opacity: 0; transform: scale(0.97); transition: opacity 0.25s ease, transform 0.25s ease; }
+
+  .cu-btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    min-height: 44px; padding: 0 16px;
+    border: 1px solid var(--cu-btn-bg); border-radius: var(--cu-btn-radius);
+    background: var(--cu-btn-bg); color: var(--cu-btn-fg);
+    font-weight: var(--cu-btn-weight, 500); text-transform: var(--cu-btn-transform, none); letter-spacing: var(--cu-btn-spacing, normal);
+    cursor: pointer; transition: opacity 0.15s, background-color 0.15s, color 0.15s;
+  }
+  .cu-btn:hover { opacity: 0.88; }
+  .cu-btn:disabled { opacity: 0.55; cursor: default; }
+  .cu-btn--outline { background: transparent; color: var(--cu-btn-bg); }
+  .cu-btn--outline:hover:not(:disabled) { background: var(--cu-btn-bg); color: var(--cu-btn-fg); opacity: 1; }
+  .cu-btn--block { width: 100%; }
+  .cu-btn--done, .cu-btn--done:disabled { background: transparent; border-color: var(--cu-border); color: var(--cu-fg); opacity: 1; }
+
+  .cu-price { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; font-weight: 600; }
+  .cu-price s { font-weight: 400; font-size: 0.86em; color: var(--cu-muted); }
+
+  .cu-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .cu-chip { min-height: 32px; padding: 0 10px; border: 1px solid var(--cu-border); border-radius: var(--cu-btn-radius); background: transparent; color: var(--cu-fg); font-size: 13px; cursor: pointer; }
+  .cu-chip[aria-pressed="true"] { border-color: var(--cu-fg); box-shadow: inset 0 0 0 1px var(--cu-fg); }
+  .cu-chip:disabled { opacity: 0.55; cursor: default; }
+
+  .cu-qty { display: inline-flex; align-items: center; justify-content: space-between; height: 40px; border: 1px solid var(--cu-border); border-radius: var(--cu-btn-radius); }
+  .cu-qty button { display: grid; place-items: center; width: 38px; height: 100%; border: 0; background: transparent; color: var(--cu-fg); cursor: pointer; }
+  .cu-qty button:disabled { opacity: 0.35; cursor: default; }
+  .cu-qty output { min-width: 28px; text-align: center; }
+
+  /* Ficha: la lista de la caja de compra. */
+  .cu-pdp { margin: 20px 0 4px; }
+  .cu-pdp__title { margin: 0 0 10px; font-size: 1.05em; font-weight: 600; color: var(--cu-heading, var(--cu-fg)); }
+  .cu-list { border: 1px solid var(--cu-border); border-radius: var(--cu-radius); background: var(--cu-bg); overflow: hidden; }
+  .cu-row { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 12px; }
+  .cu-row + .cu-row { border-top: 1px solid var(--cu-border); }
+  .cu-row[hidden] { display: none; }
+  .cu-row__media { width: 64px; height: 64px; overflow: hidden; border-radius: var(--cu-radius); background: var(--cu-surface); }
+  .cu-row__media img { width: 100%; height: 100%; object-fit: contain; }
+  .cu-row__name { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 0.93em; }
+  .cu-row__name:hover { text-decoration: underline; }
+  .cu-row .cu-price { margin-top: 4px; font-size: 0.93em; }
+  .cu-row__add { width: 38px; min-height: 38px; height: 38px; padding: 0; }
+  .cu-row__pick { grid-column: 2 / -1; display: grid; gap: 8px; }
+  .cu-row__pick[hidden] { display: none; }
+  .cu-more { display: flex; width: 100%; align-items: center; justify-content: center; gap: 6px; padding: 11px; border: 0; border-top: 1px solid var(--cu-border); background: transparent; color: var(--cu-fg); font-size: 0.9em; cursor: pointer; }
+  .cu-more[hidden] { display: none; }
+  .cu-more .cu-icon { transition: transform 0.2s; }
+  .cu-more[aria-expanded="true"] .cu-icon { transform: rotate(180deg); }
+
+  /* Tarjetas: popup y carrito. */
+  .cu-card { display: flex; flex-direction: column; gap: 8px; width: 100%; min-width: 0; }
+  .cu-card__media { position: relative; display: block; aspect-ratio: 1; overflow: hidden; border-radius: var(--cu-radius); background: var(--cu-surface); }
+  .cu-card__media img { width: 100%; height: 100%; object-fit: contain; transition: transform 0.3s ease; }
+  .cu-card__media:hover img { transform: scale(1.03); }
+  .cu-card__off { position: absolute; top: 8px; left: 8px; padding: 2px 8px; border-radius: var(--cu-btn-radius); background: var(--cu-btn-bg); color: var(--cu-btn-fg); font-size: 12px; font-weight: 600; }
+  .cu-card__name { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: 2.7em; font-size: 0.93em; line-height: 1.35; }
+  .cu-card__name:hover { text-decoration: underline; }
+  .cu-card__variant { font-size: 0.85em; color: var(--cu-muted); }
+  .cu-card__foot { display: grid; gap: 8px; margin-top: auto; }
+  .cu-card__foot .cu-qty { width: 100%; }
+
+  .cu-rail { position: relative; }
+  .cu-track { display: grid; grid-auto-flow: column; grid-auto-columns: calc((100% - 3 * 16px) / 4); gap: 16px; overflow-x: auto; scroll-snap-type: x mandatory; scroll-behavior: smooth; padding-bottom: 4px; scrollbar-width: none; }
+  .cu-track::-webkit-scrollbar { display: none; }
+  .cu-track > li { display: flex; scroll-snap-align: start; }
+  .cu-nav { position: absolute; top: 28%; z-index: 1; display: grid; place-items: center; width: 36px; height: 36px; border: 1px solid var(--cu-border); border-radius: 50%; background: var(--cu-bg); color: var(--cu-fg); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12); cursor: pointer; }
+  .cu-nav--prev { left: -14px; }
+  .cu-nav--next { right: -14px; }
+  .cu-nav:disabled { opacity: 0; pointer-events: none; }
+  .cu-pager { margin: 12px 0 0; text-align: center; font-size: 12px; color: var(--cu-muted); }
+  .cu-pager:empty { display: none; }
+
+  /* Popup al agregar al carrito. */
+  .cu-modal { position: fixed; inset: 0; z-index: 2147483000; display: flex; align-items: center; justify-content: center; padding: 24px; }
+  .cu-modal__backdrop { position: absolute; inset: 0; background: rgba(0, 0, 0, 0.45); animation: cu-fade 0.2s ease-out; }
+  .cu-modal__panel { position: relative; display: flex; flex-direction: column; width: min(920px, 100%); max-height: min(780px, calc(100vh - 48px)); background: var(--cu-bg); color: var(--cu-fg); border-radius: var(--cu-radius); box-shadow: 0 24px 60px rgba(0, 0, 0, 0.25); animation: cu-rise 0.25s ease-out; }
+  .cu-modal__head { display: flex; align-items: center; gap: 14px; padding: 16px 20px; border-bottom: 1px solid var(--cu-border); }
+  .cu-added { position: relative; flex: none; width: 48px; height: 48px; border-radius: var(--cu-radius); background: var(--cu-surface); }
+  .cu-added img { width: 100%; height: 100%; object-fit: contain; border-radius: inherit; }
+  .cu-added__check { position: absolute; right: -6px; bottom: -6px; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: #1f9d55; color: #fff; box-shadow: 0 0 0 2px var(--cu-bg); }
+  .cu-added__text { display: grid; flex: 1; gap: 2px; min-width: 0; }
+  .cu-added__label { color: #1f9d55; font-size: 13px; font-weight: 600; }
+  .cu-added__name { overflow: hidden; font-size: 14px; text-overflow: ellipsis; white-space: nowrap; }
+  .cu-modal__close { display: grid; place-items: center; flex: none; width: 38px; height: 38px; border: 0; border-radius: var(--cu-btn-radius); background: transparent; color: var(--cu-fg); cursor: pointer; }
+  .cu-modal__body { overflow: auto; padding: 20px 24px; }
+  .cu-modal__title { margin: 0 0 16px; font-size: 1.25em; font-weight: 600; color: var(--cu-heading, var(--cu-fg)); }
+  .cu-modal__foot { display: flex; justify-content: flex-end; padding: 14px 20px; border-top: 1px solid var(--cu-border); }
+  /* Con uno o dos productos, el popup se achica en vez de quedar vacío. */
+  .cu-modal--few .cu-modal__panel { width: min(600px, 100%); }
+  .cu-modal--few .cu-track { grid-auto-columns: calc((100% - 16px) / 2); }
+
+  /* Carrito: el lateral y la página. */
+  .cu-cart { margin: 4px 0 8px; }
+  .cu-cart__head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 12px; }
+  .cu-cart__title { margin: 0; font-size: 1em; font-weight: 600; color: var(--cu-heading, var(--cu-fg)); }
+  .cu-cart--drawer .cu-track { grid-auto-columns: calc((100% - 12px) / 2.2); gap: 12px; }
+  .cu-cart--drawer .cu-btn { min-height: 38px; padding: 0 10px; font-size: 0.9em; }
+  .cu-cart--drawer .cu-nav { top: 24%; }
+  .cu-cart--drawer .cu-nav--prev { left: -8px; }
+  .cu-cart--drawer .cu-nav--next { right: -8px; }
+  .cu-cart--page { margin: 32px 0; }
+  .cu-cart--page .cu-cart__title { font-size: 1.2em; }
+
+  /* Combos: en la ficha, filas unidas por un «+»; en el popup, tarjetas lado a lado. */
+  .cu-members { display: grid; }
+  .cu-member { position: relative; display: grid; grid-template-columns: 28px 56px minmax(0, 1fr); gap: 12px; align-items: center; padding: 12px; }
+  .cu-member__box { display: grid; place-items: center; width: 28px; height: 28px; }
+  .cu-check { width: 20px; height: 20px; margin: 0; accent-color: var(--cu-btn-bg); cursor: pointer; }
+  .cu-check:disabled { cursor: default; }
+  .cu-member__lock { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: #1f9d55; color: #fff; }
+  .cu-member__media { display: block; width: 56px; height: 56px; overflow: hidden; border-radius: var(--cu-radius); background: var(--cu-surface); transition: opacity 0.15s; }
+  .cu-member__media img { width: 100%; height: 100%; object-fit: contain; }
+  .cu-member__info { display: grid; gap: 3px; min-width: 0; transition: opacity 0.15s; }
+  .cu-member.is-off .cu-member__media, .cu-member.is-off .cu-member__info { opacity: 0.45; }
+  .cu-member__tag { font-size: 12px; line-height: 1.3; color: var(--cu-muted); }
+  .cu-member__tag--cart { color: #1f9d55; font-weight: 600; }
+  .cu-member__name { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 0.93em; }
+  .cu-member__name:hover { text-decoration: underline; }
+  .cu-member__variant { font-size: 0.85em; color: var(--cu-muted); }
+  .cu-member .cu-price { font-size: 0.93em; }
+  .cu-member .cu-chips { margin-top: 4px; }
+  .cu-plus { position: relative; height: 0; border-top: 1px solid var(--cu-border); }
+  .cu-plus > span { position: absolute; top: 0; left: 50%; z-index: 1; display: grid; place-items: center; width: 24px; height: 24px; border: 1px solid var(--cu-border); border-radius: 50%; background: var(--cu-bg); color: var(--cu-muted); transform: translate(-50%, -50%); }
+  .cu-plus svg { width: 14px; height: 14px; }
+  .cu-combo__foot { display: grid; gap: 10px; padding: 12px; border-top: 1px solid var(--cu-border); }
+  .cu-combo__total { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .cu-combo__label { display: grid; font-weight: 600; }
+  .cu-combo__label small { font-size: 12px; font-weight: 400; color: var(--cu-muted); }
+  .cu-combo__amount { font-size: 1.1em; font-weight: 600; }
+  .cu-combo__notes:empty { display: none; }
+  .cu-combo__note { margin: 0; font-size: 13px; text-align: center; color: var(--cu-muted); }
+  .cu-combo__note--error { color: #b42318; }
+  .cu-modal__foot--combo { flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 16px; }
+  .cu-modal__foot--combo .cu-combo__total { justify-content: flex-start; gap: 20px; }
+  .cu-modal__foot--combo .cu-combo__notes { flex-basis: 100%; }
+  .cu-combo__actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .cu-combo__actions .cu-btn--block { width: auto; }
+  @media (min-width: 750px) {
+    .cu-combo--cards .cu-members { display: flex; align-items: flex-start; max-width: calc(var(--n) * 230px + (var(--n) - 1) * 40px); margin: 0 auto; container-type: inline-size; }
+    .cu-combo--cards .cu-member { flex: 1 1 0; min-width: 0; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 8px; padding: 0; }
+    .cu-combo--cards .cu-member__box { position: absolute; top: 8px; left: 8px; z-index: 1; width: 32px; height: 32px; border-radius: 50%; background: var(--cu-bg); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.16); }
+    .cu-combo--cards .cu-member__media { width: 100%; height: auto; aspect-ratio: 1; }
+    .cu-combo--cards .cu-plus { flex: none; align-self: stretch; width: 40px; height: auto; border: 0; }
+    /* El «+» a la altura del centro de las fotos, que son cuadradas y del ancho de la tarjeta. */
+    .cu-combo--cards .cu-plus > span { top: calc((100cqw - (var(--n) - 1) * 40px) / var(--n) / 2); }
+  }
+
+  @media (max-width: 749px) {
+    .cu-modal__foot--combo { flex-direction: column; align-items: stretch; }
+    .cu-combo__actions { flex-direction: column-reverse; }
+    .cu-modal { align-items: flex-end; padding: 0; }
+    .cu-modal__panel { width: 100%; max-height: 92vh; border-radius: var(--cu-radius) var(--cu-radius) 0 0; animation-name: cu-sheet; }
+    .cu-modal__body { padding: 16px; }
+    .cu-modal__foot .cu-btn { width: 100%; }
+    .cu-track, .cu-cart--page .cu-track { grid-auto-columns: 46%; gap: 12px; }
+    .cu-nav { display: none; }
+  }
+  @keyframes cu-fade { from { opacity: 0; } }
+  @keyframes cu-rise { from { opacity: 0; transform: translateY(12px) scale(0.98); } }
+  @keyframes cu-sheet { from { transform: translateY(100%); } }
+  @media (prefers-reduced-motion: reduce) {
+    .cu-modal__backdrop, .cu-modal__panel { animation: none; }
+    .cu-track { scroll-behavior: auto; }
+    .cu-out { transition: none; }
+  }
 </style>
 
 <script type="module">
@@ -85,7 +352,9 @@
   const root = document.getElementById({{ cu_id | json }});
   const cfg = { ...(root?.dataset ?? {}) };
   // routes.root_url es «/» o «/en», sin barra al final en los idiomas que no son el principal.
-  if (cfg.root && !cfg.root.endsWith("/")) cfg.root = `${cfg.root}/`;
+  if (!cfg.root) cfg.root = "/";
+  if (!cfg.root.endsWith("/")) cfg.root = `${cfg.root}/`;
+  const moments = new Set(String(cfg.moments || "").split(",").map((name) => name.trim()).filter(Boolean));
 
   // Las cookies de análisis, con la API de privacidad de Shopify. Sin la API, no
   // hay banner que respetar.
@@ -109,18 +378,19 @@
       }
     });
 
+  // El token sin la parte privada (?key=…) es el mismo que trae la orden. Se declara
+  // recién con el carrito con algo: antes no hay venta que atar.
+  const fromRaw = (raw) => {
+    const items = Array.isArray(raw?.items) ? raw.items : [];
+    return { token: items.length > 0 ? String(raw?.token ?? "").split("?")[0] : "", items, raw: raw ?? null };
+  };
   const readCart = async () => {
     try {
       const response = await fetch(`${cfg.root}cart.js`, { credentials: "same-origin", headers: { Accept: "application/json" } });
-      if (!response.ok) return { token: "", items: [] };
-      const cart = await response.json();
-      const items = Array.isArray(cart.items) ? cart.items : [];
-      // El token sin la parte privada (?key=…) es el mismo que trae la orden. Se
-      // declara recién con el carrito con algo: antes no hay venta que atar.
-      const token = items.length > 0 ? String(cart.token ?? "").split("?")[0] : "";
-      return { token, items };
+      if (!response.ok) return fromRaw(null);
+      return fromRaw(await response.json());
     } catch {
-      return { token: "", items: [] };
+      return fromRaw(null);
     }
   };
 
@@ -132,33 +402,183 @@
     if (!localized || typeof localized !== "object") return "";
     return localized[language] ?? Object.values(localized)[0] ?? "";
   };
+  // El formato de precio del tema, si lo expone (Hyper lo tiene en FoxTheme.settings.moneyFormat,
+  // con amount_no_decimals), para que los precios salgan como en el resto de la tienda. Si no, Intl.
+  const themeMoneyFormat = String(window.FoxTheme?.settings?.moneyFormat || cfg.moneyFormat || "").replace(/<[^>]*>/g, "");
+  const storeCurrency = window.Shopify?.currency?.active || "";
+  const withThemeFormat = (amount) => {
+    const placeholder = /\{\{\s*(\w+)\s*\}\}/;
+    const found = themeMoneyFormat.match(placeholder);
+    if (!found || !Number.isFinite(amount)) return "";
+    const group = (precision, thousands, decimal) => {
+      const [whole, fraction] = amount.toFixed(precision).split(".");
+      const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, thousands);
+      return fraction ? `${grouped}${decimal}${fraction}` : grouped;
+    };
+    const value = {
+      amount: group(2, ",", "."),
+      amount_no_decimals: group(0, ",", "."),
+      amount_with_comma_separator: group(2, ".", ","),
+      amount_no_decimals_with_comma_separator: group(0, ".", ","),
+      amount_with_apostrophe_separator: group(2, "'", "."),
+      amount_no_decimals_with_space_separator: group(0, " ", ","),
+      amount_with_space_separator: group(2, " ", ","),
+      amount_with_period_and_space_separator: group(2, " ", "."),
+    }[found[1]];
+    return value === undefined ? "" : themeMoneyFormat.replace(placeholder, value);
+  };
   const money = (price) => {
     if (!price?.amount) return "";
+    if (themeMoneyFormat && (!storeCurrency || price.currency === storeCurrency)) {
+      const formatted = withThemeFormat(Number(price.amount));
+      if (formatted) return formatted;
+    }
     try {
       return new Intl.NumberFormat(locale, { style: "currency", currency: price.currency }).format(Number(price.amount));
     } catch {
       return `${price.amount} ${price.currency}`;
     }
   };
+  // Los precios de las líneas de Shopify vienen en centavos.
+  const cents = (value, currency) =>
+    Number.isFinite(Number(value)) && currency ? money({ amount: (Number(value) / 100).toFixed(2), currency }) : "";
 
   // `availability[].sellable` es un texto abierto de la API de recomendaciones (in_stock,
   // out_of_stock, preorder, backorder, unknown...). Se ofrece sólo lo que dice que hoy se puede
   // comprar; un valor que no está acá no se ofrece. Ojo: `sellable` / `unsellable` es el
   // vocabulario del conector al mandar el catálogo, no el que devuelve esta API.
   const PURCHASABLE = new Set(["in_stock", "backorder", "preorder"]);
-
+  const purchasable = (result) => {
+    const sellable = new Set((result.product?.availability ?? []).filter((a) => PURCHASABLE.has(a.sellable)).map((a) => a.variant_id));
+    return (result.product?.variants ?? []).filter((v) => sellable.has(v.variant_id));
+  };
   // La variante que se recomendó o, si no viene, la primera que se puede comprar.
   const pickVariant = (result) => {
-    const variants = result.product?.variants ?? [];
-    const sellable = new Set((result.product?.availability ?? []).filter((a) => PURCHASABLE.has(a.sellable)).map((a) => a.variant_id));
-    return variants.find((v) => v.variant_id === result.variant_id && sellable.has(v.variant_id))
-      ?? variants.find((v) => sellable.has(v.variant_id));
+    const options = purchasable(result);
+    return options.find((v) => v.variant_id === result.variant_id) ?? options[0];
   };
 
-  const start = async () => {
-    if (!root || !cfg.key || !cfg.connection) return;
+  // Lo que ya está en el carrito no se recomienda nunca. Se compara por el id de Shopify del
+  // producto, que trae cada línea, y por el ítem de CrossUp, por si falta alguno de los dos.
+  const excluder = (cart, cartItems, contextItemId) => {
+    const products = new Set(cart.items.map((line) => String(line.product_id)));
+    const items = new Set(cartItems.map((line) => line.item_id));
+    return (result) =>
+      result.item_id !== contextItemId &&
+      !items.has(result.item_id) &&
+      !products.has(String(result.product?.item?.external_id ?? ""));
+  };
+
+  // Un combo de CrossUp llega como una decisión de ficha o de carrito con `engine:bundle` en cada
+  // resultado, y los resultados son los productos del combo.
+  const COMBO_REASON = "engine:bundle";
+  const isCombo = (decision) => (decision?.results ?? []).some((result) => (result.reason_codes ?? []).includes(COMBO_REASON));
+  // Los productos del combo: el de la ficha («this»), los que ya están en el carrito («cart») y los
+  // que se pueden sumar («pick»). Lo que no se puede comprar queda afuera. Sin dos productos, o sin
+  // nada para sumar, no hay combo que armar: la lista vuelve vacía y el momento no muestra nada.
+  const comboMembers = (decision, cart, cartItems, contextItemId) => {
+    const products = new Set(cart.items.map((line) => String(line.product_id)));
+    const items = new Set(cartItems.map((line) => line.item_id));
+    const members = [];
+    for (const result of decision.results) {
+      if (!result.product) continue;
+      const inCart = items.has(result.item_id) || products.has(String(result.product.item?.external_id ?? ""));
+      if (inCart) members.push({ result, role: "cart" });
+      else if (pickVariant(result)) members.push({ result, role: result.item_id === contextItemId ? "this" : "pick" });
+    }
+    const order = { this: 0, cart: 1, pick: 2 };
+    members.sort((a, b) => order[a.role] - order[b.role]);
+    return members.length >= 2 && members.some((member) => member.role !== "cart") ? members : [];
+  };
+
+  // Espera a que aparezca algo: hay partes del tema que cargan después de la página.
+  const waitFor = (find, ms = 10000) =>
+    new Promise((resolve) => {
+      const found = find();
+      if (found) return resolve(found);
+      const observer = new MutationObserver(() => {
+        const value = find();
+        if (!value) return;
+        observer.disconnect();
+        clearTimeout(timer);
+        resolve(value);
+      });
+      observer.observe(document.documentElement, { childList: true, subtree: true });
+      const timer = setTimeout(() => {
+        observer.disconnect();
+        resolve(null);
+      }, ms);
+    });
+
+  // El carrito del tema. Hyper (Foxecom) dibuja su carrito lateral con secciones: las pide con
+  // el evento cart:grouped-sections y las vuelve a pintar con su pubsub. Con eso, agregar desde
+  // CrossUp actualiza el carrito lateral y el contador como cuando agrega el tema.
+  const drawerElement = () => document.querySelector(cfg.drawer || "cart-drawer");
+  const themeSections = () => {
+    const detail = { sections: [] };
+    try {
+      document.dispatchEvent(new CustomEvent("cart:grouped-sections", { detail }));
+    } catch {}
+    return [...new Set(detail.sections)].filter((id) => typeof id === "string" && id);
+  };
+  // Sin secciones va un objeto vacío: el tema actualiza el contador y no se rompe.
+  const publishCart = (raw, sections) => {
+    const pubsub = window.FoxTheme?.pubsub;
+    if (!raw || typeof pubsub?.publish !== "function") return false;
+    try {
+      pubsub.publish(pubsub.PUB_SUB_EVENTS?.cartUpdate ?? "cart-update", { source: "crossup", cart: { ...raw, sections: sections ?? {} } });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  // Abre el carrito lateral: con su show() si lo tiene y, si no, con cart:refresh, que además lo
+  // vuelve a pedir. Sin carrito lateral devuelve false.
+  const openCartDrawer = () => {
+    const drawer = drawerElement();
+    if (!drawer) return false;
+    if (typeof drawer.show === "function") {
+      try {
+        drawer.show();
+        return true;
+      } catch {}
+    }
+    document.dispatchEvent(new CustomEvent("cart:refresh", { bubbles: true, detail: { open: true } }));
+    return true;
+  };
+  // Agrega al carrito de la tienda con las secciones del tema, si las pide. Un combo va en un
+  // solo pedido, con todas sus líneas.
+  let ownAddUntil = 0;
+  const addToCart = (variantExternalId, quantity = 1) => addLines([{ id: variantExternalId, quantity }]);
+  const addLines = async (lines) => {
+    ownAddUntil = Date.now() + 4000;
+    const sections = themeSections();
+    const body = { items: lines.map((line) => ({ id: Number(line.id), quantity: line.quantity ?? 1 })) };
+    if (sections.length > 0) {
+      body.sections = sections.join(",");
+      body.sections_url = window.location.pathname;
+    }
+    const response = await fetch(`${cfg.root}cart/add.js`, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify(body),
+    });
+    const parsed = await response.json().catch(() => ({}));
+    if (!response.ok || parsed?.status) throw new Error(`cart/add ${response.status}`);
+    return parsed;
+  };
+  // Qué pasa después de agregar desde un bloque o la lista de la ficha.
+  const afterAdd = (from, detail) => {
+    if (cfg.afterAdd === "reload") window.location.reload();
+    else if (cfg.afterAdd === "none") from.dispatchEvent(new CustomEvent("crossup:added", { bubbles: true, detail }));
+    else if (cfg.afterAdd === "cart" || !openCartDrawer()) window.location.href = `${cfg.root}cart`;
+  };
+
+  // Lo compartido: consentimiento, carrito, SDK y la traducción de ids.
+  const boot = async () => {
     const consent = await analyticsAllowed();
-    let cart = await readCart();
+    const state = { cart: await readCart() };
     const crossup = createStorefront({
       apiKey: cfg.key,
       connectionId: cfg.connection,
@@ -166,27 +586,978 @@
       // Sin consentimiento: nada guardado en el navegador, sin contexto y sin carrito.
       persistVisitor: consent,
       ...(consent ? {} : { visitor: false, context: false }),
-      cartId: () => (consent && cart.token) || undefined,
+      cartId: () => (consent && state.cart.token) || undefined,
     });
-    const track = consent ? crossup.track : undefined;
-
+    const signals = consent ? crossup.track : undefined;
+    // Cada traducción se pide una vez por página.
+    const items = new Map();
+    const resolveItem = (externalId) => {
+      const key = String(externalId);
+      if (!items.has(key)) items.set(key, crossup.tryResolveItemId(key));
+      return items.get(key);
+    };
+    const aggregates = new Map();
+    const aggregateOf = (externalId) => {
+      const key = String(externalId);
+      if (!aggregates.has(key)) aggregates.set(key, crossup.tryGetCatalogItemByExternalId(key));
+      return aggregates.get(key);
+    };
     // El carrito en ids de CrossUp: cada línea se traduce con el id de Shopify.
     const canonicalCart = async () => {
       const lines = await Promise.all(
-        cart.items.map(async (line) => {
-          const product = await crossup.tryGetCatalogItemByExternalId(String(line.product_id));
+        state.cart.items.map(async (line) => {
+          const product = await aggregateOf(line.product_id);
           const variant = product?.variants.find((v) => v.external_id === String(line.variant_id));
           return product && variant ? { item_id: product.item.item_id, variant_id: variant.variant_id, quantity: line.quantity } : undefined;
         }),
       );
       return lines.filter(Boolean);
     };
+    // Pide la recomendación del momento y deja sólo lo que se puede ofrecer.
+    const decide = async ({ surface, placement, contextItemId }) => {
+      const cartItems = await canonicalCart();
+      const shooter = surface === "pdp" || surface === "cart" || surface === "checkout";
+      if (shooter ? !contextItemId && cartItems.length === 0 : cartItems.length === 0) return null;
+      const decision = await crossup.tryGetRecommendations({
+        surface,
+        placementKey: placement,
+        ...(contextItemId ? { contextItemId } : {}),
+        cartItems,
+      });
+      if (!decision) return null;
+      const notInCart = excluder(state.cart, cartItems, contextItemId);
+      // `combo` es null si no es un combo, y una lista (vacía si no se puede armar) si lo es.
+      const combo = isCombo(decision) ? comboMembers(decision, state.cart, cartItems, contextItemId) : null;
+      return { decision, combo, results: decision.results.filter((result) => result.product && pickVariant(result) && notInCart(result)) };
+    };
+    return { consent, state, crossup, signals, resolveItem, canonicalCart, decide };
+  };
 
+  // ───────────────────────── Los momentos ─────────────────────────
+
+  // Un elemento con sus atributos. `html` es sólo para los íconos de acá, nunca para datos.
+  const h = (tag, props, ...children) => {
+    const element = document.createElement(tag);
+    for (const [key, value] of Object.entries(props ?? {})) {
+      if (value === undefined || value === null || value === false) continue;
+      if (key === "class") element.className = value;
+      else if (key === "text") element.textContent = value;
+      else if (key === "html") element.innerHTML = value;
+      else if (key.startsWith("on") && typeof value === "function") element.addEventListener(key.slice(2), value);
+      else element.setAttribute(key, value === true ? "" : String(value));
+    }
+    for (const child of children.flat()) if (child !== undefined && child !== null && child !== false) element.append(child);
+    return element;
+  };
+  const ICONS = {
+    plus: '<svg viewBox="0 0 20 20" width="18" height="18" fill="none" aria-hidden="true"><path d="M10 4v12M4 10h12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
+    minus: '<svg viewBox="0 0 20 20" width="16" height="16" fill="none" aria-hidden="true"><path d="M4 10h12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
+    chevron: '<svg viewBox="0 0 20 20" width="14" height="14" fill="none" aria-hidden="true"><path d="m5 8 5 5 5-5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    prev: '<svg viewBox="0 0 20 20" width="16" height="16" fill="none" aria-hidden="true"><path d="m12 5-5 5 5 5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    next: '<svg viewBox="0 0 20 20" width="16" height="16" fill="none" aria-hidden="true"><path d="m8 5 5 5-5 5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    close: '<svg viewBox="0 0 20 20" width="18" height="18" fill="none" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
+    check: '<svg viewBox="0 0 20 20" width="12" height="12" fill="none" aria-hidden="true"><path d="m4.5 10.5 3.5 3.5 7.5-8" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  };
+  const icon = (name) => h("span", { class: "cu-icon", html: ICONS[name] });
+
+  // Las imágenes del CDN de Shopify, al ancho que se van a mostrar.
+  const sized = (url, width) => {
+    if (!url) return "";
+    try {
+      const parsed = new URL(url, window.location.href);
+      if (/(^|\.)cdn\.shopify\.com$/.test(parsed.hostname) || parsed.pathname.includes("/cdn/shop/")) parsed.searchParams.set("width", String(width));
+      return parsed.toString();
+    } catch {
+      return url;
+    }
+  };
+  const productUrl = (item) => text(item.urls) || `${cfg.root}products/${text(item.handles)}`;
+  const variantLabel = (variant) =>
+    text(variant.title) || (variant.attributes ?? []).map((attribute) => attribute?.value ?? "").filter(Boolean).join(" / ");
+  const discount = (variant) => {
+    const before = Number(variant.price?.amount);
+    const now = Number(variant.promotional_price?.amount);
+    return before > 0 && now > 0 && now < before ? Math.round((1 - now / before) * 100) : 0;
+  };
+  const priceNode = (variant) => {
+    const node = h("span", { class: "cu-price" }, h("span", { text: money(variant.promotional_price ?? variant.price) }));
+    if (discount(variant) > 0) node.append(h("s", { text: money(variant.price) }));
+    return node;
+  };
+  const fadeOut = (node, done) => {
+    node.classList.add("cu-out");
+    setTimeout(done, window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 260);
+  };
+
+  // La variante elegida en el formulario de compra del tema: el campo `id` de Shopify.
+  const themeVariant = (scope) => {
+    const selector = 'form[action*="/cart/add"] [name="id"]';
+    const input = scope?.querySelector?.(selector) || document.querySelector(`main ${selector}`) || document.querySelector(selector);
+    return input?.value ? String(input.value) : "";
+  };
+
+  // De dónde se leen los colores: la sección del botón de compra, que es la que el comprador ve.
+  const themeContext = () =>
+    document.querySelector('.product-form__submit, button[name="add"], button[name="checkout"]')?.closest('[class*="color-scheme"]') ||
+    document.querySelector("main") ||
+    document.body;
+
+  // El diseño sale del tema: sus variables (Hyper y parecidos) o, si no las tiene, lo que se ve
+  // en la página y en su botón principal.
+  const dress = (element, context) => {
+    const at = getComputedStyle(context || document.body);
+    const top = getComputedStyle(document.documentElement);
+    const body = getComputedStyle(document.body);
+    const variable = (name) => {
+      const value = (at.getPropertyValue(name) || top.getPropertyValue(name)).trim();
+      if (!value) return "";
+      return /^\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}$/.test(value) ? `rgb(${value})` : value;
+    };
+    const solid = (color) => (color && !/^(transparent|rgba\(0, 0, 0, 0\))$/.test(color) ? color : "");
+    const button = document.querySelector('.product-form__submit, button[name="add"], button[name="checkout"], .btn--primary, .button--primary');
+    const b = button ? getComputedStyle(button) : null;
+    const fg = variable("--color-foreground") || body.color || "#1f1f1f";
+    const bg = variable("--color-background") || solid(body.backgroundColor) || "#ffffff";
+    const tokens = {
+      "--cu-fg": fg,
+      "--cu-bg": bg,
+      "--cu-heading": variable("--color-text-heading") || fg,
+      "--cu-border": variable("--color-border") || `color-mix(in srgb, ${fg} 16%, transparent)`,
+      "--cu-surface": variable("--color-secondary-background") || `color-mix(in srgb, ${fg} 5%, ${bg})`,
+      "--cu-muted": `color-mix(in srgb, ${fg} 62%, transparent)`,
+      "--cu-font": body.fontFamily,
+      "--cu-btn-bg": solid(b?.backgroundColor) || variable("--color-button") || fg,
+      "--cu-btn-fg": (solid(b?.backgroundColor) && b?.color) || variable("--color-button-text") || bg,
+      "--cu-btn-radius": b?.borderRadius || "4px",
+      "--cu-btn-weight": b?.fontWeight || "500",
+      "--cu-btn-transform": b?.textTransform || "none",
+      "--cu-btn-spacing": b?.letterSpacing || "normal",
+      "--cu-radius": b?.borderRadius || "4px",
+    };
+    for (const [name, value] of Object.entries(tokens)) if (value) element.style.setProperty(name, value);
+    return element;
+  };
+
+  // Se ve la mitad: una impresión por decisión.
+  const seenOnce = (element, onSeen) => {
+    if (!("IntersectionObserver" in window)) return onSeen();
+    const observer = new IntersectionObserver((entries) => {
+      if (!entries.some((entry) => entry.isIntersecting)) return;
+      observer.disconnect();
+      onSeen();
+    }, { threshold: 0.5 });
+    observer.observe(element);
+  };
+  // Abrir un producto es un click de esa decisión.
+  const clicksOf = (container, decision, signals, byItem) => {
+    container.addEventListener("click", (event) => {
+      const holder = event.target.closest?.("[data-crossup-item]");
+      if (!holder || !event.target.closest("a[href]")) return;
+      const result = byItem.get(holder.dataset.crossupItem);
+      if (result) signals?.click(decision, result, { variantId: pickVariant(result)?.variant_id, position: result.position });
+    });
+  };
+
+  // Las variantes que se pueden comprar, como botones. Con una sola no hay nada que elegir.
+  const variantPicker = (result, onChange) => {
+    const options = purchasable(result);
+    let selected = pickVariant(result);
+    if (options.length <= 1) return { node: null, get: () => selected, disable: () => {} };
+    const chips = options.map((variant) =>
+      h("button", {
+        type: "button",
+        class: "cu-chip",
+        "aria-pressed": String(variant === selected),
+        text: variantLabel(variant) || variant.external_id,
+        onclick: () => {
+          selected = variant;
+          chips.forEach((chip, index) => chip.setAttribute("aria-pressed", String(options[index] === selected)));
+          onChange?.(selected);
+        },
+      }),
+    );
+    return {
+      node: h("div", { class: "cu-chips", role: "group", "aria-label": "Variante" }, chips),
+      get: () => selected,
+      disable: () => chips.forEach((chip) => (chip.disabled = true)),
+    };
+  };
+  const stepper = () => {
+    let value = 1;
+    const output = h("output", { "aria-live": "polite", text: "1" });
+    const set = (next) => {
+      value = Math.max(1, Math.min(99, next));
+      output.textContent = String(value);
+      minus.disabled = value <= 1;
+    };
+    const minus = h("button", { type: "button", "aria-label": "Restar uno", disabled: true, onclick: () => set(value - 1) }, icon("minus"));
+    const plus = h("button", { type: "button", "aria-label": "Sumar uno", onclick: () => set(value + 1) }, icon("plus"));
+    return {
+      node: h("div", { class: "cu-qty" }, minus, output, plus),
+      get: () => value,
+      disable: () => {
+        minus.disabled = true;
+        plus.disabled = true;
+      },
+    };
+  };
+
+  // Una tarjeta del popup (con variantes y cantidad) o del carrito (compacta).
+  const card = ({ result, compact, buttonText, onAdd }) => {
+    const item = result.product.item;
+    const url = productUrl(item);
+    const first = pickVariant(result);
+    let price = priceNode(first);
+    const picker = compact ? { node: null, get: () => first, disable: () => {} } : variantPicker(result, (variant) => {
+      const next = priceNode(variant);
+      price.replaceWith(next);
+      price = next;
+    });
+    const quantity = compact ? null : stepper();
+    const button = h("button", { type: "button", class: `cu-btn cu-btn--block${compact ? "" : " cu-btn--outline"}`, text: buttonText });
+    const off = discount(first);
+    const node = h(
+      "article",
+      { class: "cu-card", "data-crossup-item": result.item_id },
+      h(
+        "a",
+        { class: "cu-card__media", href: url, tabindex: "-1", "aria-hidden": "true" },
+        item.primary_media?.url ? h("img", { src: sized(item.primary_media.url, compact ? 260 : 420), alt: "", loading: "lazy", width: "420", height: "420" }) : null,
+        off > 0 ? h("span", { class: "cu-card__off", text: `-${off}%` }) : null,
+      ),
+      h("a", { class: "cu-card__name", href: url, text: text(item.title) }),
+      price,
+      compact && purchasable(result).length > 1 ? h("span", { class: "cu-card__variant", text: variantLabel(first) }) : null,
+      h("div", { class: "cu-card__foot" }, picker.node, quantity?.node, button),
+    );
+    button.addEventListener("click", async () => {
+      button.disabled = true;
+      const done = await onAdd({ variant: picker.get(), quantity: quantity?.get() ?? 1, node, button });
+      if (!done) {
+        button.disabled = false;
+        return;
+      }
+      picker.disable();
+      quantity?.disable();
+    });
+    return node;
+  };
+
+  // Una fila de la lista de la ficha. Con variantes, el «+» abre los botones para elegir.
+  const row = ({ result, onAdd }) => {
+    const item = result.product.item;
+    const url = productUrl(item);
+    const options = purchasable(result);
+    let variant = pickVariant(result);
+    let price = priceNode(variant);
+    const name = text(item.title);
+    const add = h("button", { type: "button", class: "cu-btn cu-row__add", "aria-label": `Agregar ${name} al carrito`, html: ICONS.plus });
+    const node = h(
+      "li",
+      { class: "cu-row", "data-crossup-item": result.item_id },
+      h("a", { class: "cu-row__media", href: url, tabindex: "-1", "aria-hidden": "true" },
+        item.primary_media?.url ? h("img", { src: sized(item.primary_media.url, 160), alt: "", loading: "lazy", width: "64", height: "64" }) : null),
+      h("div", { class: "cu-row__info" }, h("a", { class: "cu-row__name", href: url, text: name }), price),
+      add,
+    );
+    const commit = async (button) => {
+      button.disabled = true;
+      if (!(await onAdd({ variant, quantity: 1, node }))) button.disabled = false;
+    };
+    let pick = null;
+    add.addEventListener("click", () => {
+      if (options.length <= 1) return commit(add);
+      if (pick) {
+        pick.hidden = !pick.hidden;
+        add.setAttribute("aria-expanded", String(!pick.hidden));
+        return;
+      }
+      const picker = variantPicker(result, (next) => {
+        variant = next;
+        const nextPrice = priceNode(next);
+        price.replaceWith(nextPrice);
+        price = nextPrice;
+      });
+      const confirm = h("button", { type: "button", class: "cu-btn cu-btn--block", text: cfg.button || "Agregar al carrito" });
+      confirm.addEventListener("click", () => commit(confirm));
+      pick = h("div", { class: "cu-row__pick" }, picker.node, confirm);
+      node.append(pick);
+      add.setAttribute("aria-expanded", "true");
+    });
+    return node;
+  };
+
+  // Una tira horizontal con flechas y, en el popup, el «1–4 de 10».
+  const rail = (strip, pager) => {
+    const prev = h("button", { type: "button", class: "cu-nav cu-nav--prev", "aria-label": "Anteriores", html: ICONS.prev });
+    const next = h("button", { type: "button", class: "cu-nav cu-nav--next", "aria-label": "Siguientes", html: ICONS.next });
+    const step = () => Math.max(120, strip.clientWidth * 0.9);
+    prev.addEventListener("click", () => strip.scrollBy({ left: -step(), behavior: "smooth" }));
+    next.addEventListener("click", () => strip.scrollBy({ left: step(), behavior: "smooth" }));
+    const update = () => {
+      prev.disabled = strip.scrollLeft <= 2;
+      next.disabled = strip.scrollLeft >= strip.scrollWidth - strip.clientWidth - 2;
+      if (!pager) return;
+      const cards = [...strip.children];
+      const box = strip.getBoundingClientRect();
+      const shown = cards.filter((li) => {
+        const r = li.getBoundingClientRect();
+        return r.right > box.left + 4 && r.left < box.right - 4;
+      });
+      pager.textContent = shown.length > 0 && shown.length < cards.length
+        ? `${cards.indexOf(shown[0]) + 1}–${cards.indexOf(shown.at(-1)) + 1} de ${cards.length}`
+        : "";
+    };
+    strip.addEventListener("scroll", () => requestAnimationFrame(update), { passive: true });
+    window.addEventListener("resize", update);
+    new MutationObserver(update).observe(strip, { childList: true });
+    requestAnimationFrame(update);
+    setTimeout(update, 300);
+    return h("div", { class: "cu-rail" }, prev, strip, next);
+  };
+
+  const trapFocus = (event, container) => {
+    const focusables = [...container.querySelectorAll('a[href]:not([tabindex="-1"]), button:not([disabled])')].filter((el) => el.offsetParent !== null);
+    if (focusables.length === 0) return;
+    const first = focusables[0];
+    const last = focusables.at(-1);
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  };
+
+  const startMoments = async () => {
+    if (window.__crossupMoments) return;
+    window.__crossupMoments = true;
+    const { state, crossup, signals, resolveItem, decide } = await boot();
+    const placement = (name) => `${cfg.placement || "shopify"}-${name}`;
+
+    // Quién escucha los cambios del carrito: cada momento saca lo que ya está adentro.
+    const listeners = new Set();
+    const tell = (origin) => {
+      for (const listener of listeners) {
+        try {
+          listener(origin);
+        } catch {}
+      }
+    };
+    const pubsub = window.FoxTheme?.pubsub;
+    let subscribed = false;
+    if (typeof pubsub?.subscribe === "function") {
+      try {
+        pubsub.subscribe(pubsub.PUB_SUB_EVENTS?.cartUpdate ?? "cart-update", (event) => {
+          if (event?.source === "crossup" || !event?.cart || event.cart.errors) return;
+          state.cart = fromRaw(event.cart);
+          tell("theme");
+        });
+        subscribed = true;
+      } catch {}
+    }
+    if (!subscribed) {
+      document.addEventListener(cfg.addedEvent || "product-ajax:added", async () => {
+        if (Date.now() < ownAddUntil) return;
+        state.cart = await readCart();
+        tell("theme");
+      });
+    }
+    // Después de agregar desde CrossUp: el carrito nuevo para la señal y el del tema al día.
+    const added = async (parsed) => {
+      state.cart = await readCart();
+      publishCart(state.cart.raw, parsed?.sections);
+      tell("crossup");
+    };
+
+    // ── Combos: el de la ficha y el del popup, con el mismo armado. ──
+    // Cada producto con su casilla y su variante. El total es lo que se suma al carrito: la API no
+    // trae el descuento del combo y Shopify no lo aplicaría, así que acá no se promete ahorro.
+    const comboView = ({ decision, members, scope }) => {
+      const view = { done: false, onAccepted: () => {}, onComplete: () => {} };
+      const list = h("ul", { class: "cu-members", role: "list" });
+      const label = h("small", {});
+      const amount = h("span", { class: "cu-combo__amount" });
+      const summary = h("div", { class: "cu-combo__total", "aria-live": "polite" }, h("span", { class: "cu-combo__label" }, "Total", label), amount);
+      const notes = h("div", { class: "cu-combo__notes" });
+      const buttonText = cfg.comboButton || "Agregar combo al carrito";
+      const button = h("button", { type: "button", class: "cu-btn cu-btn--block", text: buttonText });
+      const entries = [];
+      let busy = false;
+      const note = (message, error = false) => {
+        if (!message) return notes.replaceChildren();
+        notes.replaceChildren(h("p", { class: `cu-combo__note${error ? " cu-combo__note--error" : ""}`, role: error ? "alert" : null, text: message }));
+      };
+      const priceOf = (variant) => variant?.promotional_price ?? variant?.price;
+      const byExternal = (result, externalId) =>
+        externalId ? (result.product.variants ?? []).find((variant) => variant.external_id === String(externalId)) : undefined;
+      // Lo que se suma: lo tildado que no está en el carrito.
+      const chosen = () => entries.filter((entry) => entry.member.role !== "cart" && entry.checked && entry.variant);
+      const update = () => {
+        const picked = chosen();
+        const inCart = entries.filter((entry) => entry.member.role === "cart").length;
+        const enough = picked.length >= 1 && picked.length + inCart >= 2;
+        const sum = picked.reduce((total, entry) => total + Number(priceOf(entry.variant)?.amount || 0), 0);
+        const currency = priceOf(picked[0]?.variant)?.currency;
+        amount.textContent = currency ? money({ amount: sum.toFixed(2), currency }) : "";
+        label.textContent = picked.length === 1 ? "1 producto" : `${picked.length} productos`;
+        if (view.done || busy) return;
+        button.disabled = !enough;
+        note(enough ? "" : "Elegí al menos 2 productos para armar el combo");
+      };
+      const build = (member) => {
+        const { result, role } = member;
+        const item = result.product.item;
+        const url = productUrl(item);
+        const name = text(item.title);
+        // El de la ficha va con la variante del formulario del tema.
+        const variant = role === "this" ? byExternal(result, themeVariant(scope)) ?? pickVariant(result) : pickVariant(result);
+        const entry = { member, checked: role !== "cart", variant };
+        const priceSlot = h("span", { class: "cu-member__price" });
+        const variantSlot = role === "this" && purchasable(result).length > 1 ? h("span", { class: "cu-member__variant" }) : null;
+        entry.paint = () => {
+          if (role === "cart" || !entry.variant) priceSlot.replaceChildren();
+          else priceSlot.replaceChildren(priceNode(entry.variant));
+          if (variantSlot) variantSlot.textContent = entry.variant ? variantLabel(entry.variant) : "";
+        };
+        entry.check = role === "cart" ? null : h("input", { type: "checkbox", class: "cu-check", checked: true, "aria-label": `Incluir ${name} en el combo` });
+        entry.picker = role === "pick" ? variantPicker(result, (next) => {
+          entry.variant = next;
+          // Elegir una variante es querer el producto.
+          if (!entry.checked) {
+            entry.checked = true;
+            entry.check.checked = true;
+            entry.li.classList.remove("is-off");
+          }
+          entry.paint();
+          update();
+        }) : null;
+        entry.li = h(
+          "li",
+          { class: "cu-member", "data-crossup-item": result.item_id, "data-role": role },
+          h("span", { class: "cu-member__box" }, entry.check ?? h("span", { class: "cu-member__lock", html: ICONS.check })),
+          h("a", { class: "cu-member__media", href: url, tabindex: "-1", "aria-hidden": "true" },
+            item.primary_media?.url ? h("img", { src: sized(item.primary_media.url, 360), alt: "", loading: "lazy", width: "360", height: "360" }) : null),
+          h("div", { class: "cu-member__info" },
+            role === "this" ? h("span", { class: "cu-member__tag", text: "Este producto" }) : null,
+            role === "cart" ? h("span", { class: "cu-member__tag cu-member__tag--cart", text: "Ya en tu carrito" }) : null,
+            h("a", { class: "cu-member__name", href: url, text: name }),
+            variantSlot,
+            priceSlot,
+            entry.picker?.node),
+        );
+        entry.check?.addEventListener("change", () => {
+          entry.checked = entry.check.checked;
+          entry.li.classList.toggle("is-off", !entry.checked);
+          update();
+        });
+        entry.paint();
+        return entry;
+      };
+      const render = () => {
+        list.replaceChildren();
+        entries.forEach((entry, index) => {
+          if (index > 0) list.append(h("li", { class: "cu-plus", "aria-hidden": "true" }, h("span", { html: ICONS.plus })));
+          list.append(entry.li);
+        });
+        list.style.setProperty("--n", String(entries.length));
+      };
+      for (const member of members) entries.push(build(member));
+      render();
+      update();
+
+      // El de la ficha sigue a la variante que se elige en el tema.
+      const own = entries.find((entry) => entry.member.role === "this");
+      if (own) {
+        const follow = () => {
+          const next = byExternal(own.member.result, themeVariant(scope));
+          if (!next || next === own.variant) return;
+          own.variant = next;
+          own.paint();
+          update();
+        };
+        document.addEventListener("change", (event) => {
+          if (event.target.closest?.('form[action*="/cart/add"], variant-picker, variant-selects, .product__info')) setTimeout(follow, 0);
+        });
+        try {
+          pubsub?.subscribe?.(pubsub.PUB_SUB_EVENTS?.variantChange ?? "variant-change", () => setTimeout(follow, 0));
+        } catch {}
+      }
+
+      // Lo que entra al carrito por otro lado queda «Ya en tu carrito». Si ya no queda nada para
+      // sumar, el combo está completo.
+      view.syncCart = () => {
+        if (view.done || busy) return;
+        const inCart = new Set(state.cart.items.map((line) => String(line.product_id)));
+        let changed = false;
+        entries.forEach((entry, index) => {
+          if (entry.member.role === "cart" || !inCart.has(String(entry.member.result.product.item.external_id))) return;
+          entries[index] = build({ ...entry.member, role: "cart" });
+          changed = true;
+        });
+        if (!changed) return;
+        render();
+        update();
+        if (!entries.some((entry) => entry.member.role !== "cart")) view.onComplete();
+      };
+
+      button.addEventListener("click", async () => {
+        const picked = chosen();
+        if (busy || view.done || picked.length === 0) return;
+        busy = true;
+        button.disabled = true;
+        button.textContent = "Agregando…";
+        note("");
+        // El de la ficha, con la variante que está elegida en el tema en este momento.
+        const lines = picked.map((entry) => {
+          if (entry.member.role !== "this") return { entry, externalId: entry.variant.external_id, variant: entry.variant };
+          const externalId = themeVariant(scope) || entry.variant.external_id;
+          return { entry, externalId, variant: byExternal(entry.member.result, externalId) };
+        });
+        let parsed;
+        try {
+          parsed = await addLines(lines.map((line) => ({ id: line.externalId, quantity: 1 })));
+        } catch {
+          busy = false;
+          button.textContent = buttonText;
+          update();
+          note("No pudimos agregarlo al carrito. Probá de nuevo.", true);
+          return;
+        }
+        view.done = true;
+        await added(parsed);
+        // Una señal por producto, todas en el mismo envío.
+        for (const line of lines) {
+          const { result } = line.entry.member;
+          signals?.addToCart(decision, result, { ...(line.variant ? { variantId: line.variant.variant_id } : {}), position: result.position, quantity: 1 });
+        }
+        crossup.flush();
+        for (const entry of entries) {
+          if (entry.check) entry.check.disabled = true;
+          entry.picker?.disable();
+        }
+        button.className = "cu-btn cu-btn--block cu-btn--done";
+        button.replaceChildren(icon("check"), document.createTextNode(" Combo agregado"));
+        view.onAccepted(lines.length);
+      });
+
+      Object.assign(view, { node: list, summary, button, notes, byItem: new Map(members.map((member) => [member.result.item_id, member.result])) });
+      return view;
+    };
+
+    // Ir a pagar con un carrito que tiene recomendaciones a la vista.
+    let shownCart = null;
+    document.addEventListener("click", (event) => {
+      if (!shownCart || !event.target.closest?.('[name="checkout"], a[href*="/checkout"]')) return;
+      signals?.checkoutStarted(shownCart);
+      crossup.flush();
+      shownCart = null;
+    }, true);
+
+    // ── cart: el popup al agregar. El carrito lateral del tema espera a que se cierre. ──
+    const holdDrawer = () => {
+      const drawer = drawerElement();
+      const hold = { released: false, wanted: false, args: [] };
+      if (drawer && typeof drawer.show === "function") {
+        drawer.show = (...args) => {
+          hold.wanted = true;
+          hold.args = args;
+        };
+      }
+      hold.release = (open) => {
+        if (hold.released) return;
+        hold.released = true;
+        if (drawer && Object.prototype.hasOwnProperty.call(drawer, "show")) delete drawer.show;
+        if (open && hold.wanted && typeof drawer?.show === "function") {
+          try {
+            drawer.show(...hold.args);
+          } catch {}
+        }
+      };
+      return hold;
+    };
+    const popup = ({ decision, results, line, combo }) => {
+      const list = combo ? combo.map((member) => member.result) : results.slice(0, Number(cfg.popupLimit) || 8);
+      const byItem = new Map(list.map((result) => [result.item_id, result]));
+      let count = 0;
+      const currency = state.cart.raw?.currency;
+      const variantTitle = line?.variant_title && line.variant_title !== "Default Title" ? line.variant_title : "";
+      const lineName = [line?.product_title || line?.title || "", variantTitle].filter(Boolean).join(" · ");
+      const linePrice = line?.quantity ? ` · ${line.quantity} × ${cents(line.final_price ?? line.price, currency)}` : "";
+      const lineImage = line?.featured_image?.url || line?.image || "";
+      const titleId = "cu-popup-title";
+      const close = h("button", { type: "button", class: "cu-modal__close", "aria-label": "Cerrar", html: ICONS.close });
+      // Con un combo: sus productos lado a lado, el total y «No, gracias». Si no, la tira de tarjetas.
+      let leave;
+      let content;
+      let foot;
+      if (combo) {
+        const view = comboView({ decision, members: combo });
+        view.onAccepted = (lines) => {
+          count += lines;
+          setTimeout(() => shut(), 1200);
+        };
+        leave = h("button", { type: "button", class: "cu-btn cu-btn--outline", text: cfg.comboClose || "No, gracias" });
+        content = h("div", { class: `cu-combo cu-combo--popup${combo.length <= 4 ? " cu-combo--cards" : ""}` }, view.node);
+        foot = h("footer", { class: "cu-modal__foot cu-modal__foot--combo" }, view.summary, h("div", { class: "cu-combo__actions" }, leave, view.button), view.notes);
+      }
+      const keepShopping = h("button", { type: "button", class: "cu-btn cu-btn--outline", text: cfg.popupClose || "Seguir comprando" });
+      const strip = h("ul", { class: "cu-track", role: "list" });
+      const pager = h("p", { class: "cu-pager", "aria-live": "polite" });
+      if (!combo) {
+        leave = keepShopping;
+        content = [rail(strip, pager), pager];
+        foot = h("footer", { class: "cu-modal__foot" }, keepShopping);
+      }
+      for (const result of combo ? [] : list) {
+        strip.append(h("li", {}, card({
+          result,
+          buttonText: cfg.popupButton || "Lo quiero",
+          onAdd: async ({ variant, quantity, button }) => {
+            try {
+              const parsed = await addToCart(variant.external_id, quantity);
+              await added(parsed);
+              signals?.addToCart(decision, result, { variantId: variant.variant_id, position: result.position, quantity });
+              crossup.flush();
+              count += 1;
+              button.className = "cu-btn cu-btn--block cu-btn--done";
+              button.replaceChildren(icon("check"), document.createTextNode(" Agregado"));
+              return true;
+            } catch {
+              return false;
+            }
+          },
+        })));
+      }
+      const panel = h(
+        "div",
+        { class: "cu-modal__panel" },
+        h("header", { class: "cu-modal__head" },
+          h("div", { class: "cu-added" }, lineImage ? h("img", { src: sized(lineImage, 120), alt: "" }) : null, h("span", { class: "cu-added__check", html: ICONS.check })),
+          h("div", { class: "cu-added__text" },
+            h("span", { class: "cu-added__label", text: "Agregaste al carrito" }),
+            lineName ? h("span", { class: "cu-added__name", text: `${lineName}${linePrice}` }) : null),
+          close),
+        h("div", { class: "cu-modal__body" },
+          h("h2", { class: "cu-modal__title", id: titleId },
+            combo ? cfg.comboPopupTitle || "Completá tu combo" : cfg.popupTitle || "Completá tu compra",
+            cfg.badge ? [" ", h("small", { class: "crossup-recs__badge", text: cfg.badge })] : null),
+          content),
+        foot,
+      );
+      const backdrop = h("div", { class: "cu-modal__backdrop" });
+      const modal = h("div", { class: `cu-ui cu-modal${list.length <= 2 ? " cu-modal--few" : ""}`, role: "dialog", "aria-modal": "true", "aria-labelledby": titleId, "data-crossup-moment": "cart" }, backdrop, panel);
+      dress(modal, themeContext());
+      clicksOf(panel, decision, signals, byItem);
+      let onClosed = () => {};
+      let previousFocus = null;
+      let overflow = "";
+      const onKey = (event) => {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          shut();
+        } else if (event.key === "Tab") trapFocus(event, panel);
+      };
+      const shut = () => {
+        if (!modal.isConnected) return;
+        modal.remove();
+        document.documentElement.style.overflow = overflow;
+        document.removeEventListener("keydown", onKey, true);
+        // Cerrar sin tomar nada es descartar la oferta.
+        if (count === 0) signals?.dismiss(decision);
+        crossup.flush();
+        previousFocus?.focus?.({ preventScroll: true });
+        onClosed(count);
+      };
+      for (const element of [backdrop, close, leave]) element.addEventListener("click", shut);
+      return {
+        open: (callback) => {
+          onClosed = callback;
+          previousFocus = document.activeElement;
+          overflow = document.documentElement.style.overflow;
+          document.documentElement.style.overflow = "hidden";
+          document.body.append(modal);
+          document.addEventListener("keydown", onKey, true);
+          close.focus({ preventScroll: true });
+          signals?.impression(decision, { position: 1 });
+        },
+      };
+    };
+    if (moments.has("cart")) {
+      document.addEventListener(cfg.addedEvent || "product-ajax:added", (event) => {
+        if (Date.now() < ownAddUntil || document.querySelector(".cu-modal")) return;
+        const product = event.detail?.product;
+        const line = Array.isArray(product?.items) ? product.items[0] : product;
+        const hold = holdDrawer();
+        // Si la decisión tarda, el carrito lateral se abre igual y el popup no sale.
+        const timer = setTimeout(() => hold.release(true), Number(cfg.popupTimeout) || 3000);
+        (async () => {
+          state.cart = await readCart();
+          const contextItemId = line?.product_id ? await resolveItem(line.product_id) : null;
+          const picked = await decide({ surface: "cart", placement: placement("add-to-cart"), contextItemId });
+          if (hold.released || !picked) return false;
+          if (picked.combo ? picked.combo.length === 0 : picked.results.length === 0) return false;
+          clearTimeout(timer);
+          popup({ ...picked, line }).open(() => hold.release(true));
+          return true;
+        })()
+          .then((shown) => {
+            if (shown) return;
+            clearTimeout(timer);
+            hold.release(true);
+          })
+          .catch(() => {
+            clearTimeout(timer);
+            hold.release(true);
+          });
+      });
+    }
+
+    // ── carousel: en el carrito lateral, en el lugar de sus recomendaciones, y en /cart. ──
+    const cartBlock = ({ decision, results, where, title, onAdded, onEmpty }) => {
+      const byItem = new Map(results.map((result) => [result.item_id, result]));
+      const strip = h("ul", { class: "cu-track", role: "list" });
+      const node = h("section", { class: `cu-ui cu-cart cu-cart--${where}`, "data-crossup-moment": "carousel", "aria-label": title });
+      for (const result of results) {
+        const li = h("li", {});
+        li.append(card({
+          result,
+          compact: where === "drawer",
+          buttonText: cfg.cartButton || "Agregar",
+          onAdd: async ({ variant, quantity }) => {
+            try {
+              const parsed = await addToCart(variant.external_id, quantity);
+              state.cart = await readCart();
+              signals?.addToCart(decision, result, { variantId: variant.variant_id, position: result.position, quantity });
+              crossup.flush();
+              onAdded?.();
+              // Ya está en el carrito: sale de la tira. El tema vuelve a dibujar su carrito.
+              li.remove();
+              if (strip.children.length === 0) {
+                node.remove();
+                onEmpty?.();
+              }
+              publishCart(state.cart.raw, parsed?.sections);
+              tell("crossup");
+              return true;
+            } catch {
+              return false;
+            }
+          },
+        }));
+        strip.append(li);
+      }
+      node.append(
+        h("div", { class: "cu-cart__head" }, h("h3", { class: "cu-cart__title", text: title }), cfg.badge ? h("small", { class: "crossup-recs__badge", text: cfg.badge }) : null),
+        rail(strip, null),
+      );
+      clicksOf(node, decision, signals, byItem);
+      return node;
+    };
+    const keyOf = () => state.cart.items.map((line) => `${line.variant_id}x${line.quantity}`).join(",");
+
+    if (moments.has("carousel")) {
+      const drawer = drawerElement();
+      if (drawer) {
+        const anchorSelector = cfg.drawerAnchor || "cart-drawer-products-recommendation";
+        let block = null;
+        let key = null;
+        let busy = false;
+        const isOpen = () => drawer.hasAttribute("open") || drawer.open === true;
+        const anchor = () => drawer.querySelector(anchorSelector);
+        // El tema vuelve a dibujar el carrito con cada cambio: el bloque se vuelve a poner.
+        const place = () => {
+          if (!block) return;
+          const at = anchor();
+          if (at) {
+            if (at.nextElementSibling !== block) at.after(block);
+            if (at.style.display !== "none") at.style.display = "none";
+            return;
+          }
+          const footer = drawer.querySelector(".drawer__footer, .cart-drawer__footer");
+          if (footer && footer.previousElementSibling !== block) footer.before(block);
+        };
+        const unplace = () => {
+          block?.remove();
+          block = null;
+          const at = anchor();
+          if (at && at.style.display === "none") at.style.display = "";
+        };
+        const refresh = async () => {
+          if (busy || !isOpen()) return;
+          if (keyOf() === key) return place();
+          busy = true;
+          try {
+            key = keyOf();
+            if (state.cart.items.length === 0) return unplace();
+            const picked = await decide({ surface: "carousel", placement: placement("carousel-drawer") });
+            const results = (picked?.results ?? []).slice(0, Number(cfg.cartLimit) || 6);
+            unplace();
+            if (!picked || results.length === 0) return;
+            const title = cfg.cartTitle || anchor()?.querySelector("h2, h3, .h6, p")?.textContent?.trim() || "Completá tu compra";
+            block = cartBlock({ decision: picked.decision, results, where: "drawer", title, onAdded: () => (key = keyOf()), onEmpty: unplace });
+            dress(block, drawer.querySelector(".drawer__inner") || drawer);
+            place();
+            const shown = block;
+            seenOnce(shown, () => {
+              if (shown.isConnected) signals?.impression(picked.decision, { position: 1 });
+            });
+            shownCart = picked.decision;
+          } finally {
+            busy = false;
+            if (isOpen() && keyOf() !== key) schedule();
+          }
+        };
+        let timer = 0;
+        const schedule = () => {
+          clearTimeout(timer);
+          timer = setTimeout(refresh, 150);
+        };
+        new MutationObserver(() => {
+          place();
+          if (isOpen()) schedule();
+        }).observe(drawer, { attributes: true, attributeFilter: ["open"], childList: true, subtree: true });
+        listeners.add(() => {
+          if (isOpen()) schedule();
+        });
+        if (isOpen()) schedule();
+      }
+
+      const onCartPage = cfg.template === "cart" || /\/cart\/?$/.test(window.location.pathname);
+      if (onCartPage) {
+        const pageAnchor = await waitFor(() => document.querySelector(cfg.cartAnchor || ".cart__form"), 6000);
+        if (pageAnchor && state.cart.items.length > 0) {
+          const picked = await decide({ surface: "carousel", placement: placement("carousel-page") });
+          const results = (picked?.results ?? []).slice(0, Number(cfg.cartLimit) || 8);
+          if (picked && results.length > 0) {
+            let gone = false;
+            const block = cartBlock({ decision: picked.decision, results, where: "page", title: cfg.cartTitle || "Completá tu compra", onEmpty: () => (gone = true) });
+            dress(block, pageAnchor);
+            // El tema vuelve a dibujar el carrito cuando cambia una cantidad: el bloque se vuelve a poner.
+            const placePage = () => {
+              const at = document.querySelector(cfg.cartAnchor || ".cart__form");
+              if (at && !gone && !block.isConnected) at.after(block);
+            };
+            pageAnchor.after(block);
+            new MutationObserver(placePage).observe(pageAnchor.parentElement?.parentElement || document.body, { childList: true, subtree: true });
+            seenOnce(block, () => signals?.impression(picked.decision, { position: 1 }));
+            shownCart = picked.decision;
+          }
+        }
+      }
+    }
+
+    // ── pdp: en la caja de compra de la ficha, la lista o, si es un combo, el combo. ──
+    const pdpPosition = ["beforebegin", "afterbegin", "beforeend", "afterend"].includes(cfg.pdpPosition) ? cfg.pdpPosition : "beforeend";
+    const pdpCombo = async ({ decision, combo }) => {
+      const host = cfg.pdpAnchor ? await waitFor(() => document.querySelector(cfg.pdpAnchor), 6000) : null;
+      const title = cfg.comboTitle || "Llevá el combo completo";
+      const section = h("section", { class: "cu-ui cu-pdp cu-combo cu-combo--pdp", "data-crossup-moment": "pdp", "data-crossup-combo": "", "aria-label": title });
+      const view = comboView({ decision, members: combo, scope: host });
+      view.onAccepted = (lines) => afterAdd(section, { combo: true, lines });
+      // Si todo el combo entró al carrito por otro lado, ya no hay nada que ofrecer.
+      view.onComplete = () => fadeOut(section, () => section.remove());
+      section.append(
+        h("h3", { class: "cu-pdp__title" }, title, cfg.badge ? [" ", h("small", { class: "crossup-recs__badge", text: cfg.badge })] : null),
+        h("div", { class: "cu-list cu-combo__box" }, view.node, h("div", { class: "cu-combo__foot" }, view.summary, view.button, view.notes)),
+      );
+      dress(section, host || root.parentElement);
+      if (host) host.insertAdjacentElement(pdpPosition, section);
+      else root.after(section);
+      clicksOf(section, decision, signals, view.byItem);
+      seenOnce(section, () => signals?.impression(decision, { position: 1 }));
+      listeners.add(() => view.syncCart());
+    };
+    const onProduct = cfg.template === "product" || Boolean(cfg.productId);
+    if (moments.has("pdp") && onProduct && cfg.productId) {
+      const contextItemId = await resolveItem(cfg.productId);
+      // Todavía no está en CrossUp: entra con la próxima corrida del conector.
+      if (!contextItemId) return;
+      const picked = await decide({ surface: "pdp", placement: placement("pdp"), contextItemId });
+      if (!picked) return;
+      if (picked.combo) {
+        if (picked.combo.length > 0) await pdpCombo(picked);
+        return;
+      }
+      if (picked.results.length === 0) return;
+      const { decision } = picked;
+      const results = picked.results.slice(0, Number(cfg.pdpLimit) || 8);
+      const byItem = new Map(results.map((result) => [result.item_id, result]));
+      const visible = Math.max(1, Number(cfg.pdpVisible) || 3);
+      const host = cfg.pdpAnchor ? await waitFor(() => document.querySelector(cfg.pdpAnchor), 6000) : null;
+      const section = h("section", { class: "cu-ui cu-pdp", "data-crossup-moment": "pdp", "aria-label": cfg.pdpTitle || "¡No te lo pierdas!" });
+      const list = h("ul", { class: "cu-rows", role: "list" });
+      const more = h("button", { type: "button", class: "cu-more", "aria-expanded": "false" });
+      let expanded = false;
+      const relayout = () => {
+        const rows = [...list.children];
+        if (rows.length === 0) return section.remove();
+        rows.forEach((li, index) => (li.hidden = !expanded && index >= visible));
+        const hidden = rows.length - visible;
+        more.hidden = hidden <= 0;
+        if (hidden <= 0) return;
+        more.setAttribute("aria-expanded", String(expanded));
+        more.replaceChildren(document.createTextNode(expanded ? "Ver menos " : `Ver ${hidden} más `), icon("chevron"));
+      };
+      more.addEventListener("click", () => {
+        expanded = !expanded;
+        relayout();
+      });
+      for (const result of results) {
+        list.append(row({
+          result,
+          onAdd: async ({ variant, quantity, node }) => {
+            try {
+              const parsed = await addToCart(variant.external_id, quantity);
+              await added(parsed);
+              signals?.addToCart(decision, result, { variantId: variant.variant_id, position: result.position, quantity });
+              await crossup.flush();
+              fadeOut(node, () => {
+                node.remove();
+                relayout();
+              });
+              afterAdd(section, { variantId: variant.external_id });
+              return true;
+            } catch {
+              return false;
+            }
+          },
+        }));
+      }
+      // El borde y el fondo van alrededor de la lista y del «Ver más».
+      section.append(
+        h("h3", { class: "cu-pdp__title" }, cfg.pdpTitle || "¡No te lo pierdas!", cfg.badge ? [" ", h("small", { class: "crossup-recs__badge", text: cfg.badge })] : null),
+        h("div", { class: "cu-list" }, list, more),
+      );
+      relayout();
+      dress(section, host || root.parentElement);
+      if (host) host.insertAdjacentElement(pdpPosition, section);
+      else root.after(section);
+      clicksOf(section, decision, signals, byItem);
+      seenOnce(section, () => signals?.impression(decision, { position: 1 }));
+      // Lo que entra al carrito por otro lado sale de la lista.
+      listeners.add(() => {
+        const inCart = new Set(state.cart.items.map((line) => String(line.product_id)));
+        for (const li of [...list.children]) {
+          const result = byItem.get(li.dataset.crossupItem);
+          if (result && inCart.has(String(result.product.item.external_id))) li.remove();
+        }
+        relayout();
+      });
+    }
+  };
+
+  // ───────────────────────── Un solo momento, donde está el snippet ─────────────────────────
+
+  const startSurface = async () => {
+    const { state, crossup, signals, resolveItem, canonicalCart, consent } = await boot();
+    const track = signals;
     const onProduct = cfg.surface === "pdp";
     let contextItemId;
     if (onProduct) {
       if (!cfg.productId) return;
-      contextItemId = await crossup.tryResolveItemId(cfg.productId);
+      contextItemId = await resolveItem(cfg.productId);
       // Todavía no está en CrossUp: entra con la próxima corrida del conector.
       if (!contextItemId) return;
     }
@@ -199,15 +1570,146 @@
       ...(contextItemId ? { contextItemId } : {}),
       cartItems,
     });
-    const results = (decision?.results ?? []).filter((result) => result.product && pickVariant(result)).slice(0, Number(cfg.limit) || 4);
+    const notInCart = excluder(state.cart, cartItems, contextItemId);
+    const results = (decision?.results ?? [])
+      .filter((result) => result.product && pickVariant(result) && notInCart(result))
+      .slice(0, Number(cfg.limit) || 4);
     if (!decision || results.length === 0) return;
 
+    // La sección de resultados del buscador del tema dibuja las tarjetas con el mismo snippet
+    // que la colección. Se descubre una vez y, con consentimiento, se recuerda en la pestaña.
+    const searchSection = async () => {
+      const key = "crossup:search-section";
+      if (consent) {
+        try {
+          const cached = sessionStorage.getItem(key);
+          if (cached) return cached;
+        } catch {}
+      }
+      const response = await fetch(`${cfg.root}search?type=product&q=crossup`, { credentials: "same-origin" });
+      if (!response.ok) return "";
+      const doc = new DOMParser().parseFromString(await response.text(), "text/html");
+      const ids = [...doc.querySelectorAll('[id^="shopify-section-template--"]')].map((section) => section.id.slice("shopify-section-".length));
+      const id = ids.find((value) => value.endsWith("__main")) ?? ids[0] ?? "";
+      if (id && consent) {
+        try {
+          sessionStorage.setItem(key, id);
+        } catch {}
+      }
+      return id;
+    };
+
+    // Las tarjetas del tema para los productos recomendados, pedidas por id (q=id:… OR id:…),
+    // en el orden de CrossUp.
+    const themeCards = async (cardSelector) => {
+      const section = await searchSection();
+      if (!section) return [];
+      const query = results.map((result) => `id:${result.product.item.external_id}`).join(" OR ");
+      const response = await fetch(`${cfg.root}search?type=product&q=${encodeURIComponent(query)}&section_id=${encodeURIComponent(section)}`, { credentials: "same-origin" });
+      if (!response.ok) return [];
+      const doc = new DOMParser().parseFromString(await response.text(), "text/html");
+      const byHandle = new Map();
+      for (const card of doc.querySelectorAll(cardSelector)) {
+        const href = card.querySelector('a[href*="/products/"]')?.getAttribute("href") ?? "";
+        const handle = decodeURIComponent(href.split("/products/")[1]?.split(/[/?#]/)[0] ?? "");
+        if (handle && !byHandle.has(handle)) byHandle.set(handle, card);
+      }
+      return results
+        .map((result) => ({ result, card: byHandle.get(text(result.product.item.handles)) }))
+        .filter((entry) => entry.card);
+    };
+
+    // Modo nativo: CrossUp ocupa el lugar de las recomendaciones del tema, con sus tarjetas.
+    const mountNative = async () => {
+      const cardSelector = cfg.nativeCard || ".product-card";
+      const target = await waitFor(() => {
+        const element = document.querySelector(cfg.nativeTarget || "product-recommendations");
+        return element?.querySelector(cardSelector) ? element : null;
+      });
+      const slideTemplate = target?.querySelector(cardSelector)?.parentElement;
+      const container = slideTemplate?.parentElement;
+      if (!container) return false;
+      const cards = await themeCards(cardSelector);
+      if (cards.length === 0) return false;
+
+      const original = [...container.children];
+      const slider = container.closest("product-slider");
+      const show = (nodes) => {
+        slider?.destroySlider?.();
+        container.replaceChildren(...nodes);
+        if (slider) {
+          slider.sliderInstance = undefined;
+          slider.init?.();
+        }
+      };
+      const slides = new Map();
+      for (const { result, card } of cards) {
+        const slide = slideTemplate.cloneNode(false);
+        slide.classList.remove("swiper-slide-active", "swiper-slide-next", "swiper-slide-prev", "swiper-slide-duplicate");
+        slide.removeAttribute("style");
+        slide.removeAttribute("aria-label");
+        slide.dataset.crossupItem = result.item_id;
+        slide.append(document.importNode(card, true));
+        slides.set(result.item_id, { result, slide });
+      }
+      show([...slides.values()].map((entry) => entry.slide));
+      target.dataset.crossup = "on";
+      if (cfg.badge) {
+        const badge = document.createElement("small");
+        badge.className = "crossup-recs__badge";
+        badge.textContent = cfg.badge;
+        target.querySelector("h2, .section__heading")?.append(" ", badge);
+      }
+
+      if (track) {
+        const seen = new IntersectionObserver((entries) => {
+          if (!entries.some((entry) => entry.isIntersecting)) return;
+          track.impression(decision);
+          seen.disconnect();
+        }, { threshold: 0.5 });
+        seen.observe(container);
+        container.addEventListener("click", (event) => {
+          const slide = event.target.closest?.("[data-crossup-item]");
+          if (!slide || !event.target.closest("a[href]")) return;
+          const entry = slides.get(slide.dataset.crossupItem);
+          if (entry) track.click(decision, entry.result, { variantId: pickVariant(entry.result).variant_id, position: entry.result.position });
+        });
+      }
+
+      // Lo que se agrega desde estas tarjetas lo agrega el tema, que abre su carrito lateral.
+      // Acá se avisa la venta y la tarjeta sale: ya está en el carrito.
+      document.addEventListener(cfg.addedEvent || "product-ajax:added", async (event) => {
+        const added = event.detail?.product;
+        const lines = Array.isArray(added?.items) ? added.items : added ? [added] : [];
+        const lineFor = (result) => lines.find((line) => String(line.product_id) === String(result.product.item.external_id));
+        const hits = [...slides.values()].filter(({ result }) => lineFor(result));
+        if (hits.length === 0) return;
+        state.cart = await readCart();
+        for (const { result } of hits) {
+          const line = lineFor(result);
+          const variant = result.product.variants.find((value) => value.external_id === String(line.variant_id)) ?? pickVariant(result);
+          track?.addToCart(decision, result, { variantId: variant.variant_id, position: result.position, quantity: Number(line.quantity) || 1 });
+          slides.delete(result.item_id);
+        }
+        await crossup.flush();
+        if (slides.size > 0) show([...slides.values()].map((entry) => entry.slide));
+        else {
+          show(original);
+          target.dataset.crossup = "off";
+        }
+      });
+      return true;
+    };
+
+    if (cfg.mode === "native" && onProduct && (await mountNative())) return;
+
+    // Modo bloque: un bloque propio, con los estilos de arriba.
     const list = root.querySelector(".crossup-recs__list");
     for (const result of results) {
       const item = result.product.item;
       const variant = pickVariant(result);
       const signal = { variantId: variant.variant_id, position: result.position };
-      const url = text(item.urls) || `${cfg.root}products/${text(item.handles)}`;
+      const url = productUrl(item);
 
       const card = document.createElement("li");
       card.className = "crossup-recs__card";
@@ -243,20 +1745,16 @@
       add.addEventListener("click", async () => {
         add.disabled = true;
         try {
-          const response = await fetch(`${cfg.root}cart/add.js`, {
-            method: "POST",
-            credentials: "same-origin",
-            headers: { "Content-Type": "application/json", Accept: "application/json" },
-            body: JSON.stringify({ items: [{ id: Number(variant.external_id), quantity: 1 }] }),
-          });
-          if (!response.ok) throw new Error(`cart/add ${response.status}`);
+          const parsed = await addToCart(variant.external_id, 1);
           // El carrito ya tiene algo: la señal sale con su token, que es lo que ata la venta.
-          cart = await readCart();
+          state.cart = await readCart();
           track?.addToCart(decision, result, { ...signal, quantity: 1 });
           await crossup.flush();
-          if (cfg.afterAdd === "reload") window.location.reload();
-          else if (cfg.afterAdd === "none") root.dispatchEvent(new CustomEvent("crossup:added", { bubbles: true, detail: { variantId: variant.external_id } }));
-          else window.location.href = `${cfg.root}cart`;
+          // Ya está en el carrito: sale de las recomendaciones.
+          card.remove();
+          if (list.children.length === 0) root.hidden = true;
+          publishCart(state.cart.raw, parsed?.sections);
+          afterAdd(root, { variantId: variant.external_id });
         } catch {
           add.disabled = false;
         }
@@ -282,5 +1780,8 @@
     }
   };
 
-  start();
+  if (root && cfg.key && cfg.connection) {
+    if (moments.size > 0) startMoments();
+    else startSurface();
+  }
 </script>

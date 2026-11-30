@@ -97,9 +97,15 @@ webhooks, 401 sin la firma de Shopify; cualquier otra ruta da 404.
 {% render 'crossup-recommendations', surface: 'carousel', key: 'spk_…', connection: 'cn_…' %}
 ```
 
-Opcionales: `title`, `button`, `limit`, `after_add` (`cart`, `reload` o
-`none`), `base_url` y `sdk_url`. El snippet carga `@crossup/storefront` desde
-jsDelivr e inserta los textos como texto, nunca como HTML.
+Opcionales: `title`, `button`, `limit`, `after_add`, `mode`, `badge`,
+`base_url` y `sdk_url`. El snippet carga `@crossup/storefront` desde jsDelivr e
+inserta los textos como texto, nunca como HTML.
+
+- **Después de agregar** (`after_add`): `drawer`, por defecto, abre el carrito
+  lateral del tema si lo conoce (hoy, Hyper) y, si no, va al carrito. También
+  `cart`, `reload` o `none`, que sólo dispara el evento `crossup:added`.
+- **El carrito:** lo que ya está en el carrito no se recomienda nunca, y lo que
+  se agrega sale de las recomendaciones.
 
 - **Los ids:** la API de CrossUp habla en sus propios ids. El snippet traduce
   el producto y las líneas del carrito con el id de Shopify, que es el mismo que
@@ -110,6 +116,71 @@ jsDelivr e inserta los textos como texto, nunca como HTML.
   análisis (la [API de privacidad de Shopify](https://shopify.dev/docs/api/customer-privacy)),
   muestra las recomendaciones pero no manda señales ni guarda nada en su
   navegador.
+
+### Los momentos, con una sola línea
+
+En `theme.liquid`, antes de `</body>`:
+
+```liquid
+{% render 'crossup-recommendations', moments: 'pdp,cart,carousel', key: 'spk_…', connection: 'cn_…' %}
+```
+
+- **Ficha (`pdp`):** una lista en la caja de compra («¡No te lo pierdas!»), con
+  «Ver N más». Si el producto tiene variantes, el «+» deja elegir.
+- **Al agregar (`cart`):** un popup con lo que sumó y tarjetas con variantes y
+  cantidad. El carrito lateral del tema espera y se abre al cerrarlo.
+- **Carrito (`carousel`):** en el carrito lateral, en el lugar de sus
+  recomendaciones, y en la página del carrito, después del formulario.
+- **Señales:** impresión, click, `add_to_cart` con el token del carrito,
+  `dismiss` si cierra el popup sin tomar nada y `checkout_started` al ir a pagar.
+- **Otro tema:** los valores por defecto son los de Hyper. Indicá `pdp_anchor`,
+  `drawer`, `drawer_anchor`, `cart_anchor` y `added_event`. Los colores, la letra
+  y los botones salen del tema.
+- **El checkout:** Shopify sólo deja agregar cosas adentro del checkout en Plus.
+  La página de gracias necesita una extensión de checkout, que esta plantilla
+  todavía no trae.
+
+### Combos
+
+Si la ficha o el popup reciben un combo de CrossUp (los que la tienda arma en el
+panel), el snippet dibuja el combo en vez de la lista, en el mismo lugar:
+
+- **Ficha:** los productos del combo unidos por un «+», cada uno con su casilla y
+  su variante. El de la página va primero («Este producto»), con la variante que
+  está elegida en el formulario del tema.
+- **Al agregar:** el popup muestra el combo con lo que acaba de sumar marcado
+  «Ya en tu carrito», el total y «No, gracias».
+- **El botón** agrega todo lo tildado en un solo pedido al carrito. Lo que ya está
+  en el carrito no se vuelve a agregar, y con menos de dos productos no hay combo.
+- **El descuento del combo no se muestra.** La API de recomendaciones no lo trae y
+  Shopify no lo aplicaría solo: el total es lo que se suma al carrito, con el
+  precio de cada producto.
+- **Señales:** una impresión por combo, un `add_to_cart` por producto (todos en el
+  mismo envío) y `dismiss` si cierra el popup sin tomarlo. En la ficha, cerrar o
+  irse no manda nada.
+- **Textos:** `combo_title`, `combo_popup_title`, `combo_button` y `combo_close`.
+
+### Modo nativo: en el lugar de los relacionados del tema
+
+Con `mode: 'native'`, en la ficha, CrossUp ocupa el bloque de productos
+relacionados del tema y usa sus propias tarjetas: precios, cuotas, variantes y
+botones salen igual que en una colección. Si CrossUp no tiene qué recomendar,
+queda lo del tema.
+
+```liquid
+{% render 'crossup-recommendations', surface: 'pdp', mode: 'native', key: 'spk_…', connection: 'cn_…' %}
+```
+
+- **Otro tema:** los valores por defecto son los de Hyper. Indicá
+  `native_target` (el bloque de relacionados; por defecto,
+  `product-recommendations`), `native_card` (la tarjeta; por defecto,
+  `.product-card`) y `added_event` (el evento que dispara el tema al agregar
+  desde una tarjeta; por defecto, `product-ajax:added`).
+- **Las tarjetas** se piden al buscador del tema (`q=id:…`). Si el buscador no
+  las devuelve o el tema no tiene ese bloque, el snippet dibuja su bloque propio.
+- **La venta:** lo que se agrega desde una tarjeta lo agrega el tema, que abre
+  su carrito. El snippet escucha `added_event` para mandar la señal que ata la
+  venta. Si el tema no dispara un evento al agregar, la venta no se ata.
 
 ## 6 · Tiempo real, con webhooks (opcional)
 
@@ -226,9 +297,11 @@ A template to connect a Shopify store to CrossUp on your own, without the
 CrossUp app. Create an app in your store's own Shopify organization (client
 credentials), register the store in the CrossUp admin (`cn_…`, `cct_…`,
 `spk_…`), deploy this repo to Vercel with the variables above, and add
-`theme/snippets/crossup-recommendations.liquid` to your theme. Optional: set
-`SHOPIFY_WEBHOOKS=on` and the hourly run registers Shopify webhooks, so changes
-arrive in seconds instead of within the hour. Full guide:
+`theme/snippets/crossup-recommendations.liquid` to your theme. With
+`mode: 'native'` it takes the place of the theme's related products and uses
+the theme's own cards. Optional: set `SHOPIFY_WEBHOOKS=on` and the hourly run
+registers Shopify webhooks, so changes arrive in seconds instead of within the
+hour. Full guide:
 [docs.crossup.ai · Your Shopify store](https://docs.crossup.ai/en/conectores/tienda-shopify).
 
 ## Licencia
