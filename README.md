@@ -140,6 +140,26 @@ En `theme.liquid`, antes de `</body>`:
   La página de gracias necesita una extensión de checkout, que esta plantilla
   todavía no trae.
 
+### Combos
+
+Si la ficha o el popup reciben un combo de CrossUp (los que la tienda arma en el
+panel), el snippet dibuja el combo en vez de la lista, en el mismo lugar:
+
+- **Ficha:** los productos del combo unidos por un «+», cada uno con su casilla y
+  su variante. El de la página va primero («Este producto»), con la variante que
+  está elegida en el formulario del tema.
+- **Al agregar:** el popup muestra el combo con lo que acaba de sumar marcado
+  «Ya en tu carrito», el total y «No, gracias».
+- **El botón** agrega todo lo tildado en un solo pedido al carrito. Lo que ya está
+  en el carrito no se vuelve a agregar, y con menos de dos productos no hay combo.
+- **El descuento del combo no se muestra.** La API de recomendaciones no lo trae y
+  Shopify no lo aplicaría solo: el total es lo que se suma al carrito, con el
+  precio de cada producto.
+- **Señales:** una impresión por combo, un `add_to_cart` por producto (todos en el
+  mismo envío) y `dismiss` si cierra el popup sin tomarlo. En la ficha, cerrar o
+  irse no manda nada.
+- **Textos:** `combo_title`, `combo_popup_title`, `combo_button` y `combo_close`.
+
 ### Modo nativo: en el lugar de los relacionados del tema
 
 Con `mode: 'native'`, en la ficha, CrossUp ocupa el bloque de productos

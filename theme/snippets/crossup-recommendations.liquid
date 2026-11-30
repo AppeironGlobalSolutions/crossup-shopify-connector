@@ -21,6 +21,12 @@
   Textos: pdp_title, popup_title, popup_button, popup_close, cart_title y cart_button.
   - placement: el prefijo de cada pedido (por defecto, 'shopify': shopify-pdp, shopify-add-to-cart,
     shopify-carousel-drawer y shopify-carousel-page).
+  Combos: si la ficha o el popup reciben un combo de CrossUp, se dibuja el combo en vez de la
+  lista: cada producto con su casilla y su variante, el total de lo que se suma y un botón que
+  agrega todo junto. El producto de la ficha va con la variante elegida en el formulario del
+  tema, y lo que ya está en el carrito queda marcado y no se vuelve a agregar. El descuento del
+  combo no se muestra: la API no lo trae y Shopify no lo aplicaría solo.
+  Textos: combo_title, combo_popup_title, combo_button y combo_close.
 
   Un solo momento, donde se pone el snippet (en un bloque «Liquid personalizado»):
     {% render 'crossup-recommendations', surface: 'pdp', key: 'spk_…', connection: 'cn_…' %}
@@ -77,6 +83,10 @@
   assign cu_popup_close = popup_close | default: 'Seguir comprando'
   assign cu_cart_title = cart_title | default: ''
   assign cu_cart_button = cart_button | default: 'Agregar'
+  assign cu_combo_title = combo_title | default: 'Llevá el combo completo'
+  assign cu_combo_popup_title = combo_popup_title | default: 'Completá tu combo'
+  assign cu_combo_button = combo_button | default: 'Agregar combo al carrito'
+  assign cu_combo_close = combo_close | default: 'No, gracias'
   assign cu_drawer = drawer | default: 'cart-drawer'
   assign cu_drawer_anchor = drawer_anchor | default: 'cart-drawer-products-recommendation'
   assign cu_cart_anchor = cart_anchor | default: '.cart__form'
@@ -116,6 +126,10 @@
   data-popup-close="{{ cu_popup_close | escape }}"
   data-cart-title="{{ cu_cart_title | escape }}"
   data-cart-button="{{ cu_cart_button | escape }}"
+  data-combo-title="{{ cu_combo_title | escape }}"
+  data-combo-popup-title="{{ cu_combo_popup_title | escape }}"
+  data-combo-button="{{ cu_combo_button | escape }}"
+  data-combo-close="{{ cu_combo_close | escape }}"
   data-drawer="{{ cu_drawer | escape }}"
   data-drawer-anchor="{{ cu_drawer_anchor | escape }}"
   data-cart-anchor="{{ cu_cart_anchor | escape }}"
@@ -268,7 +282,53 @@
   .cu-cart--page { margin: 32px 0; }
   .cu-cart--page .cu-cart__title { font-size: 1.2em; }
 
+  /* Combos: en la ficha, filas unidas por un «+»; en el popup, tarjetas lado a lado. */
+  .cu-members { display: grid; }
+  .cu-member { position: relative; display: grid; grid-template-columns: 28px 56px minmax(0, 1fr); gap: 12px; align-items: center; padding: 12px; }
+  .cu-member__box { display: grid; place-items: center; width: 28px; height: 28px; }
+  .cu-check { width: 20px; height: 20px; margin: 0; accent-color: var(--cu-btn-bg); cursor: pointer; }
+  .cu-check:disabled { cursor: default; }
+  .cu-member__lock { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: #1f9d55; color: #fff; }
+  .cu-member__media { display: block; width: 56px; height: 56px; overflow: hidden; border-radius: var(--cu-radius); background: var(--cu-surface); transition: opacity 0.15s; }
+  .cu-member__media img { width: 100%; height: 100%; object-fit: contain; }
+  .cu-member__info { display: grid; gap: 3px; min-width: 0; transition: opacity 0.15s; }
+  .cu-member.is-off .cu-member__media, .cu-member.is-off .cu-member__info { opacity: 0.45; }
+  .cu-member__tag { font-size: 12px; line-height: 1.3; color: var(--cu-muted); }
+  .cu-member__tag--cart { color: #1f9d55; font-weight: 600; }
+  .cu-member__name { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 0.93em; }
+  .cu-member__name:hover { text-decoration: underline; }
+  .cu-member__variant { font-size: 0.85em; color: var(--cu-muted); }
+  .cu-member .cu-price { font-size: 0.93em; }
+  .cu-member .cu-chips { margin-top: 4px; }
+  .cu-plus { position: relative; height: 0; border-top: 1px solid var(--cu-border); }
+  .cu-plus > span { position: absolute; top: 0; left: 50%; z-index: 1; display: grid; place-items: center; width: 24px; height: 24px; border: 1px solid var(--cu-border); border-radius: 50%; background: var(--cu-bg); color: var(--cu-muted); transform: translate(-50%, -50%); }
+  .cu-plus svg { width: 14px; height: 14px; }
+  .cu-combo__foot { display: grid; gap: 10px; padding: 12px; border-top: 1px solid var(--cu-border); }
+  .cu-combo__total { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .cu-combo__label { display: grid; font-weight: 600; }
+  .cu-combo__label small { font-size: 12px; font-weight: 400; color: var(--cu-muted); }
+  .cu-combo__amount { font-size: 1.1em; font-weight: 600; }
+  .cu-combo__notes:empty { display: none; }
+  .cu-combo__note { margin: 0; font-size: 13px; text-align: center; color: var(--cu-muted); }
+  .cu-combo__note--error { color: #b42318; }
+  .cu-modal__foot--combo { flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 16px; }
+  .cu-modal__foot--combo .cu-combo__total { justify-content: flex-start; gap: 20px; }
+  .cu-modal__foot--combo .cu-combo__notes { flex-basis: 100%; }
+  .cu-combo__actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .cu-combo__actions .cu-btn--block { width: auto; }
+  @media (min-width: 750px) {
+    .cu-combo--cards .cu-members { display: flex; align-items: flex-start; max-width: calc(var(--n) * 230px + (var(--n) - 1) * 40px); margin: 0 auto; container-type: inline-size; }
+    .cu-combo--cards .cu-member { flex: 1 1 0; min-width: 0; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 8px; padding: 0; }
+    .cu-combo--cards .cu-member__box { position: absolute; top: 8px; left: 8px; z-index: 1; width: 32px; height: 32px; border-radius: 50%; background: var(--cu-bg); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.16); }
+    .cu-combo--cards .cu-member__media { width: 100%; height: auto; aspect-ratio: 1; }
+    .cu-combo--cards .cu-plus { flex: none; align-self: stretch; width: 40px; height: auto; border: 0; }
+    /* El «+» a la altura del centro de las fotos, que son cuadradas y del ancho de la tarjeta. */
+    .cu-combo--cards .cu-plus > span { top: calc((100cqw - (var(--n) - 1) * 40px) / var(--n) / 2); }
+  }
+
   @media (max-width: 749px) {
+    .cu-modal__foot--combo { flex-direction: column; align-items: stretch; }
+    .cu-combo__actions { flex-direction: column-reverse; }
     .cu-modal { align-items: flex-end; padding: 0; }
     .cu-modal__panel { width: 100%; max-height: 92vh; border-radius: var(--cu-radius) var(--cu-radius) 0 0; animation-name: cu-sheet; }
     .cu-modal__body { padding: 16px; }
@@ -409,6 +469,28 @@
       !products.has(String(result.product?.item?.external_id ?? ""));
   };
 
+  // Un combo de CrossUp llega como una decisión de ficha o de carrito con `engine:bundle` en cada
+  // resultado, y los resultados son los productos del combo.
+  const COMBO_REASON = "engine:bundle";
+  const isCombo = (decision) => (decision?.results ?? []).some((result) => (result.reason_codes ?? []).includes(COMBO_REASON));
+  // Los productos del combo: el de la ficha («this»), los que ya están en el carrito («cart») y los
+  // que se pueden sumar («pick»). Lo que no se puede comprar queda afuera. Sin dos productos, o sin
+  // nada para sumar, no hay combo que armar: la lista vuelve vacía y el momento no muestra nada.
+  const comboMembers = (decision, cart, cartItems, contextItemId) => {
+    const products = new Set(cart.items.map((line) => String(line.product_id)));
+    const items = new Set(cartItems.map((line) => line.item_id));
+    const members = [];
+    for (const result of decision.results) {
+      if (!result.product) continue;
+      const inCart = items.has(result.item_id) || products.has(String(result.product.item?.external_id ?? ""));
+      if (inCart) members.push({ result, role: "cart" });
+      else if (pickVariant(result)) members.push({ result, role: result.item_id === contextItemId ? "this" : "pick" });
+    }
+    const order = { this: 0, cart: 1, pick: 2 };
+    members.sort((a, b) => order[a.role] - order[b.role]);
+    return members.length >= 2 && members.some((member) => member.role !== "cart") ? members : [];
+  };
+
   // Espera a que aparezca algo: hay partes del tema que cargan después de la página.
   const waitFor = (find, ms = 10000) =>
     new Promise((resolve) => {
@@ -464,12 +546,14 @@
     document.dispatchEvent(new CustomEvent("cart:refresh", { bubbles: true, detail: { open: true } }));
     return true;
   };
-  // Agrega al carrito de la tienda con las secciones del tema, si las pide.
+  // Agrega al carrito de la tienda con las secciones del tema, si las pide. Un combo va en un
+  // solo pedido, con todas sus líneas.
   let ownAddUntil = 0;
-  const addToCart = async (variantExternalId, quantity = 1) => {
+  const addToCart = (variantExternalId, quantity = 1) => addLines([{ id: variantExternalId, quantity }]);
+  const addLines = async (lines) => {
     ownAddUntil = Date.now() + 4000;
     const sections = themeSections();
-    const body = { items: [{ id: Number(variantExternalId), quantity }] };
+    const body = { items: lines.map((line) => ({ id: Number(line.id), quantity: line.quantity ?? 1 })) };
     if (sections.length > 0) {
       body.sections = sections.join(",");
       body.sections_url = window.location.pathname;
@@ -542,7 +626,9 @@
       });
       if (!decision) return null;
       const notInCart = excluder(state.cart, cartItems, contextItemId);
-      return { decision, results: decision.results.filter((result) => result.product && pickVariant(result) && notInCart(result)) };
+      // `combo` es null si no es un combo, y una lista (vacía si no se puede armar) si lo es.
+      const combo = isCombo(decision) ? comboMembers(decision, state.cart, cartItems, contextItemId) : null;
+      return { decision, combo, results: decision.results.filter((result) => result.product && pickVariant(result) && notInCart(result)) };
     };
     return { consent, state, crossup, signals, resolveItem, canonicalCart, decide };
   };
@@ -601,6 +687,13 @@
   const fadeOut = (node, done) => {
     node.classList.add("cu-out");
     setTimeout(done, window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 260);
+  };
+
+  // La variante elegida en el formulario de compra del tema: el campo `id` de Shopify.
+  const themeVariant = (scope) => {
+    const selector = 'form[action*="/cart/add"] [name="id"]';
+    const input = scope?.querySelector?.(selector) || document.querySelector(`main ${selector}`) || document.querySelector(selector);
+    return input?.value ? String(input.value) : "";
   };
 
   // De dónde se leen los colores: la sección del botón de compra, que es la que el comprador ve.
@@ -878,6 +971,181 @@
       tell("crossup");
     };
 
+    // ── Combos: el de la ficha y el del popup, con el mismo armado. ──
+    // Cada producto con su casilla y su variante. El total es lo que se suma al carrito: la API no
+    // trae el descuento del combo y Shopify no lo aplicaría, así que acá no se promete ahorro.
+    const comboView = ({ decision, members, scope }) => {
+      const view = { done: false, onAccepted: () => {}, onComplete: () => {} };
+      const list = h("ul", { class: "cu-members", role: "list" });
+      const label = h("small", {});
+      const amount = h("span", { class: "cu-combo__amount" });
+      const summary = h("div", { class: "cu-combo__total", "aria-live": "polite" }, h("span", { class: "cu-combo__label" }, "Total", label), amount);
+      const notes = h("div", { class: "cu-combo__notes" });
+      const buttonText = cfg.comboButton || "Agregar combo al carrito";
+      const button = h("button", { type: "button", class: "cu-btn cu-btn--block", text: buttonText });
+      const entries = [];
+      let busy = false;
+      const note = (message, error = false) => {
+        if (!message) return notes.replaceChildren();
+        notes.replaceChildren(h("p", { class: `cu-combo__note${error ? " cu-combo__note--error" : ""}`, role: error ? "alert" : null, text: message }));
+      };
+      const priceOf = (variant) => variant?.promotional_price ?? variant?.price;
+      const byExternal = (result, externalId) =>
+        externalId ? (result.product.variants ?? []).find((variant) => variant.external_id === String(externalId)) : undefined;
+      // Lo que se suma: lo tildado que no está en el carrito.
+      const chosen = () => entries.filter((entry) => entry.member.role !== "cart" && entry.checked && entry.variant);
+      const update = () => {
+        const picked = chosen();
+        const inCart = entries.filter((entry) => entry.member.role === "cart").length;
+        const enough = picked.length >= 1 && picked.length + inCart >= 2;
+        const sum = picked.reduce((total, entry) => total + Number(priceOf(entry.variant)?.amount || 0), 0);
+        const currency = priceOf(picked[0]?.variant)?.currency;
+        amount.textContent = currency ? money({ amount: sum.toFixed(2), currency }) : "";
+        label.textContent = picked.length === 1 ? "1 producto" : `${picked.length} productos`;
+        if (view.done || busy) return;
+        button.disabled = !enough;
+        note(enough ? "" : "Elegí al menos 2 productos para armar el combo");
+      };
+      const build = (member) => {
+        const { result, role } = member;
+        const item = result.product.item;
+        const url = productUrl(item);
+        const name = text(item.title);
+        // El de la ficha va con la variante del formulario del tema.
+        const variant = role === "this" ? byExternal(result, themeVariant(scope)) ?? pickVariant(result) : pickVariant(result);
+        const entry = { member, checked: role !== "cart", variant };
+        const priceSlot = h("span", { class: "cu-member__price" });
+        const variantSlot = role === "this" && purchasable(result).length > 1 ? h("span", { class: "cu-member__variant" }) : null;
+        entry.paint = () => {
+          if (role === "cart" || !entry.variant) priceSlot.replaceChildren();
+          else priceSlot.replaceChildren(priceNode(entry.variant));
+          if (variantSlot) variantSlot.textContent = entry.variant ? variantLabel(entry.variant) : "";
+        };
+        entry.check = role === "cart" ? null : h("input", { type: "checkbox", class: "cu-check", checked: true, "aria-label": `Incluir ${name} en el combo` });
+        entry.picker = role === "pick" ? variantPicker(result, (next) => {
+          entry.variant = next;
+          // Elegir una variante es querer el producto.
+          if (!entry.checked) {
+            entry.checked = true;
+            entry.check.checked = true;
+            entry.li.classList.remove("is-off");
+          }
+          entry.paint();
+          update();
+        }) : null;
+        entry.li = h(
+          "li",
+          { class: "cu-member", "data-crossup-item": result.item_id, "data-role": role },
+          h("span", { class: "cu-member__box" }, entry.check ?? h("span", { class: "cu-member__lock", html: ICONS.check })),
+          h("a", { class: "cu-member__media", href: url, tabindex: "-1", "aria-hidden": "true" },
+            item.primary_media?.url ? h("img", { src: sized(item.primary_media.url, 360), alt: "", loading: "lazy", width: "360", height: "360" }) : null),
+          h("div", { class: "cu-member__info" },
+            role === "this" ? h("span", { class: "cu-member__tag", text: "Este producto" }) : null,
+            role === "cart" ? h("span", { class: "cu-member__tag cu-member__tag--cart", text: "Ya en tu carrito" }) : null,
+            h("a", { class: "cu-member__name", href: url, text: name }),
+            variantSlot,
+            priceSlot,
+            entry.picker?.node),
+        );
+        entry.check?.addEventListener("change", () => {
+          entry.checked = entry.check.checked;
+          entry.li.classList.toggle("is-off", !entry.checked);
+          update();
+        });
+        entry.paint();
+        return entry;
+      };
+      const render = () => {
+        list.replaceChildren();
+        entries.forEach((entry, index) => {
+          if (index > 0) list.append(h("li", { class: "cu-plus", "aria-hidden": "true" }, h("span", { html: ICONS.plus })));
+          list.append(entry.li);
+        });
+        list.style.setProperty("--n", String(entries.length));
+      };
+      for (const member of members) entries.push(build(member));
+      render();
+      update();
+
+      // El de la ficha sigue a la variante que se elige en el tema.
+      const own = entries.find((entry) => entry.member.role === "this");
+      if (own) {
+        const follow = () => {
+          const next = byExternal(own.member.result, themeVariant(scope));
+          if (!next || next === own.variant) return;
+          own.variant = next;
+          own.paint();
+          update();
+        };
+        document.addEventListener("change", (event) => {
+          if (event.target.closest?.('form[action*="/cart/add"], variant-picker, variant-selects, .product__info')) setTimeout(follow, 0);
+        });
+        try {
+          pubsub?.subscribe?.(pubsub.PUB_SUB_EVENTS?.variantChange ?? "variant-change", () => setTimeout(follow, 0));
+        } catch {}
+      }
+
+      // Lo que entra al carrito por otro lado queda «Ya en tu carrito». Si ya no queda nada para
+      // sumar, el combo está completo.
+      view.syncCart = () => {
+        if (view.done || busy) return;
+        const inCart = new Set(state.cart.items.map((line) => String(line.product_id)));
+        let changed = false;
+        entries.forEach((entry, index) => {
+          if (entry.member.role === "cart" || !inCart.has(String(entry.member.result.product.item.external_id))) return;
+          entries[index] = build({ ...entry.member, role: "cart" });
+          changed = true;
+        });
+        if (!changed) return;
+        render();
+        update();
+        if (!entries.some((entry) => entry.member.role !== "cart")) view.onComplete();
+      };
+
+      button.addEventListener("click", async () => {
+        const picked = chosen();
+        if (busy || view.done || picked.length === 0) return;
+        busy = true;
+        button.disabled = true;
+        button.textContent = "Agregando…";
+        note("");
+        // El de la ficha, con la variante que está elegida en el tema en este momento.
+        const lines = picked.map((entry) => {
+          if (entry.member.role !== "this") return { entry, externalId: entry.variant.external_id, variant: entry.variant };
+          const externalId = themeVariant(scope) || entry.variant.external_id;
+          return { entry, externalId, variant: byExternal(entry.member.result, externalId) };
+        });
+        let parsed;
+        try {
+          parsed = await addLines(lines.map((line) => ({ id: line.externalId, quantity: 1 })));
+        } catch {
+          busy = false;
+          button.textContent = buttonText;
+          update();
+          note("No pudimos agregarlo al carrito. Probá de nuevo.", true);
+          return;
+        }
+        view.done = true;
+        await added(parsed);
+        // Una señal por producto, todas en el mismo envío.
+        for (const line of lines) {
+          const { result } = line.entry.member;
+          signals?.addToCart(decision, result, { ...(line.variant ? { variantId: line.variant.variant_id } : {}), position: result.position, quantity: 1 });
+        }
+        crossup.flush();
+        for (const entry of entries) {
+          if (entry.check) entry.check.disabled = true;
+          entry.picker?.disable();
+        }
+        button.className = "cu-btn cu-btn--block cu-btn--done";
+        button.replaceChildren(icon("check"), document.createTextNode(" Combo agregado"));
+        view.onAccepted(lines.length);
+      });
+
+      Object.assign(view, { node: list, summary, button, notes, byItem: new Map(members.map((member) => [member.result.item_id, member.result])) });
+      return view;
+    };
+
     // Ir a pagar con un carrito que tiene recomendaciones a la vista.
     let shownCart = null;
     document.addEventListener("click", (event) => {
@@ -909,8 +1177,8 @@
       };
       return hold;
     };
-    const popup = ({ decision, results, line }) => {
-      const list = results.slice(0, Number(cfg.popupLimit) || 8);
+    const popup = ({ decision, results, line, combo }) => {
+      const list = combo ? combo.map((member) => member.result) : results.slice(0, Number(cfg.popupLimit) || 8);
       const byItem = new Map(list.map((result) => [result.item_id, result]));
       let count = 0;
       const currency = state.cart.raw?.currency;
@@ -920,10 +1188,29 @@
       const lineImage = line?.featured_image?.url || line?.image || "";
       const titleId = "cu-popup-title";
       const close = h("button", { type: "button", class: "cu-modal__close", "aria-label": "Cerrar", html: ICONS.close });
+      // Con un combo: sus productos lado a lado, el total y «No, gracias». Si no, la tira de tarjetas.
+      let leave;
+      let content;
+      let foot;
+      if (combo) {
+        const view = comboView({ decision, members: combo });
+        view.onAccepted = (lines) => {
+          count += lines;
+          setTimeout(() => shut(), 1200);
+        };
+        leave = h("button", { type: "button", class: "cu-btn cu-btn--outline", text: cfg.comboClose || "No, gracias" });
+        content = h("div", { class: `cu-combo cu-combo--popup${combo.length <= 4 ? " cu-combo--cards" : ""}` }, view.node);
+        foot = h("footer", { class: "cu-modal__foot cu-modal__foot--combo" }, view.summary, h("div", { class: "cu-combo__actions" }, leave, view.button), view.notes);
+      }
       const keepShopping = h("button", { type: "button", class: "cu-btn cu-btn--outline", text: cfg.popupClose || "Seguir comprando" });
       const strip = h("ul", { class: "cu-track", role: "list" });
       const pager = h("p", { class: "cu-pager", "aria-live": "polite" });
-      for (const result of list) {
+      if (!combo) {
+        leave = keepShopping;
+        content = [rail(strip, pager), pager];
+        foot = h("footer", { class: "cu-modal__foot" }, keepShopping);
+      }
+      for (const result of combo ? [] : list) {
         strip.append(h("li", {}, card({
           result,
           buttonText: cfg.popupButton || "Lo quiero",
@@ -953,10 +1240,11 @@
             lineName ? h("span", { class: "cu-added__name", text: `${lineName}${linePrice}` }) : null),
           close),
         h("div", { class: "cu-modal__body" },
-          h("h2", { class: "cu-modal__title", id: titleId }, cfg.popupTitle || "Completá tu compra", cfg.badge ? [" ", h("small", { class: "crossup-recs__badge", text: cfg.badge })] : null),
-          rail(strip, pager),
-          pager),
-        h("footer", { class: "cu-modal__foot" }, keepShopping),
+          h("h2", { class: "cu-modal__title", id: titleId },
+            combo ? cfg.comboPopupTitle || "Completá tu combo" : cfg.popupTitle || "Completá tu compra",
+            cfg.badge ? [" ", h("small", { class: "crossup-recs__badge", text: cfg.badge })] : null),
+          content),
+        foot,
       );
       const backdrop = h("div", { class: "cu-modal__backdrop" });
       const modal = h("div", { class: `cu-ui cu-modal${list.length <= 2 ? " cu-modal--few" : ""}`, role: "dialog", "aria-modal": "true", "aria-labelledby": titleId, "data-crossup-moment": "cart" }, backdrop, panel);
@@ -982,7 +1270,7 @@
         previousFocus?.focus?.({ preventScroll: true });
         onClosed(count);
       };
-      for (const element of [backdrop, close, keepShopping]) element.addEventListener("click", shut);
+      for (const element of [backdrop, close, leave]) element.addEventListener("click", shut);
       return {
         open: (callback) => {
           onClosed = callback;
@@ -1008,7 +1296,8 @@
           state.cart = await readCart();
           const contextItemId = line?.product_id ? await resolveItem(line.product_id) : null;
           const picked = await decide({ surface: "cart", placement: placement("add-to-cart"), contextItemId });
-          if (hold.released || !picked || picked.results.length === 0) return false;
+          if (hold.released || !picked) return false;
+          if (picked.combo ? picked.combo.length === 0 : picked.results.length === 0) return false;
           clearTimeout(timer);
           popup({ ...picked, line }).open(() => hold.release(true));
           return true;
@@ -1159,14 +1448,39 @@
       }
     }
 
-    // ── pdp: la lista en la caja de compra de la ficha. ──
+    // ── pdp: en la caja de compra de la ficha, la lista o, si es un combo, el combo. ──
+    const pdpPosition = ["beforebegin", "afterbegin", "beforeend", "afterend"].includes(cfg.pdpPosition) ? cfg.pdpPosition : "beforeend";
+    const pdpCombo = async ({ decision, combo }) => {
+      const host = cfg.pdpAnchor ? await waitFor(() => document.querySelector(cfg.pdpAnchor), 6000) : null;
+      const title = cfg.comboTitle || "Llevá el combo completo";
+      const section = h("section", { class: "cu-ui cu-pdp cu-combo cu-combo--pdp", "data-crossup-moment": "pdp", "data-crossup-combo": "", "aria-label": title });
+      const view = comboView({ decision, members: combo, scope: host });
+      view.onAccepted = (lines) => afterAdd(section, { combo: true, lines });
+      // Si todo el combo entró al carrito por otro lado, ya no hay nada que ofrecer.
+      view.onComplete = () => fadeOut(section, () => section.remove());
+      section.append(
+        h("h3", { class: "cu-pdp__title" }, title, cfg.badge ? [" ", h("small", { class: "crossup-recs__badge", text: cfg.badge })] : null),
+        h("div", { class: "cu-list cu-combo__box" }, view.node, h("div", { class: "cu-combo__foot" }, view.summary, view.button, view.notes)),
+      );
+      dress(section, host || root.parentElement);
+      if (host) host.insertAdjacentElement(pdpPosition, section);
+      else root.after(section);
+      clicksOf(section, decision, signals, view.byItem);
+      seenOnce(section, () => signals?.impression(decision, { position: 1 }));
+      listeners.add(() => view.syncCart());
+    };
     const onProduct = cfg.template === "product" || Boolean(cfg.productId);
     if (moments.has("pdp") && onProduct && cfg.productId) {
       const contextItemId = await resolveItem(cfg.productId);
       // Todavía no está en CrossUp: entra con la próxima corrida del conector.
       if (!contextItemId) return;
       const picked = await decide({ surface: "pdp", placement: placement("pdp"), contextItemId });
-      if (!picked || picked.results.length === 0) return;
+      if (!picked) return;
+      if (picked.combo) {
+        if (picked.combo.length > 0) await pdpCombo(picked);
+        return;
+      }
+      if (picked.results.length === 0) return;
       const { decision } = picked;
       const results = picked.results.slice(0, Number(cfg.pdpLimit) || 8);
       const byItem = new Map(results.map((result) => [result.item_id, result]));
@@ -1218,7 +1532,7 @@
       );
       relayout();
       dress(section, host || root.parentElement);
-      if (host) host.insertAdjacentElement(["beforebegin", "afterbegin", "beforeend", "afterend"].includes(cfg.pdpPosition) ? cfg.pdpPosition : "beforeend", section);
+      if (host) host.insertAdjacentElement(pdpPosition, section);
       else root.after(section);
       clicksOf(section, decision, signals, byItem);
       seenOnce(section, () => signals?.impression(decision, { position: 1 }));
