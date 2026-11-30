@@ -117,6 +117,29 @@ inserta los textos como texto, nunca como HTML.
   muestra las recomendaciones pero no manda señales ni guarda nada en su
   navegador.
 
+### Los momentos, con una sola línea
+
+En `theme.liquid`, antes de `</body>`:
+
+```liquid
+{% render 'crossup-recommendations', moments: 'pdp,cart,carousel', key: 'spk_…', connection: 'cn_…' %}
+```
+
+- **Ficha (`pdp`):** una lista en la caja de compra («¡No te lo pierdas!»), con
+  «Ver N más». Si el producto tiene variantes, el «+» deja elegir.
+- **Al agregar (`cart`):** un popup con lo que sumó y tarjetas con variantes y
+  cantidad. El carrito lateral del tema espera y se abre al cerrarlo.
+- **Carrito (`carousel`):** en el carrito lateral, en el lugar de sus
+  recomendaciones, y en la página del carrito, después del formulario.
+- **Señales:** impresión, click, `add_to_cart` con el token del carrito,
+  `dismiss` si cierra el popup sin tomar nada y `checkout_started` al ir a pagar.
+- **Otro tema:** los valores por defecto son los de Hyper. Indicá `pdp_anchor`,
+  `drawer`, `drawer_anchor`, `cart_anchor` y `added_event`. Los colores, la letra
+  y los botones salen del tema.
+- **El checkout:** Shopify sólo deja agregar cosas adentro del checkout en Plus.
+  La página de gracias necesita una extensión de checkout, que esta plantilla
+  todavía no trae.
+
 ### Modo nativo: en el lugar de los relacionados del tema
 
 Con `mode: 'native'`, en la ficha, CrossUp ocupa el bloque de productos
