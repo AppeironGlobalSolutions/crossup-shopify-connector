@@ -120,6 +120,7 @@
   data-drawer-anchor="{{ cu_drawer_anchor | escape }}"
   data-cart-anchor="{{ cu_cart_anchor | escape }}"
   data-placement="{{ cu_placement | escape }}"
+  data-money-format="{{ shop.money_format | strip_html | escape }}"
   data-badge="{{ badge | escape }}"
   data-base-url="{{ base_url | escape }}"
   data-root="{{ routes.root_url | default: '/' }}"
@@ -336,8 +337,37 @@
     if (!localized || typeof localized !== "object") return "";
     return localized[language] ?? Object.values(localized)[0] ?? "";
   };
+  // El formato de precio del tema, si lo expone (Hyper lo tiene en FoxTheme.settings.moneyFormat,
+  // con amount_no_decimals), para que los precios salgan como en el resto de la tienda. Si no, Intl.
+  const themeMoneyFormat = String(window.FoxTheme?.settings?.moneyFormat || cfg.moneyFormat || "").replace(/<[^>]*>/g, "");
+  const storeCurrency = window.Shopify?.currency?.active || "";
+  const withThemeFormat = (amount) => {
+    const placeholder = /\{\{\s*(\w+)\s*\}\}/;
+    const found = themeMoneyFormat.match(placeholder);
+    if (!found || !Number.isFinite(amount)) return "";
+    const group = (precision, thousands, decimal) => {
+      const [whole, fraction] = amount.toFixed(precision).split(".");
+      const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, thousands);
+      return fraction ? `${grouped}${decimal}${fraction}` : grouped;
+    };
+    const value = {
+      amount: group(2, ",", "."),
+      amount_no_decimals: group(0, ",", "."),
+      amount_with_comma_separator: group(2, ".", ","),
+      amount_no_decimals_with_comma_separator: group(0, ".", ","),
+      amount_with_apostrophe_separator: group(2, "'", "."),
+      amount_no_decimals_with_space_separator: group(0, " ", ","),
+      amount_with_space_separator: group(2, " ", ","),
+      amount_with_period_and_space_separator: group(2, " ", "."),
+    }[found[1]];
+    return value === undefined ? "" : themeMoneyFormat.replace(placeholder, value);
+  };
   const money = (price) => {
     if (!price?.amount) return "";
+    if (themeMoneyFormat && (!storeCurrency || price.currency === storeCurrency)) {
+      const formatted = withThemeFormat(Number(price.amount));
+      if (formatted) return formatted;
+    }
     try {
       return new Intl.NumberFormat(locale, { style: "currency", currency: price.currency }).format(Number(price.amount));
     } catch {
@@ -1147,6 +1177,7 @@
         rows.forEach((li, index) => (li.hidden = !expanded && index >= visible));
         const hidden = rows.length - visible;
         more.hidden = hidden <= 0;
+        if (hidden <= 0) return;
         more.setAttribute("aria-expanded", String(expanded));
         more.replaceChildren(document.createTextNode(expanded ? "Ver menos " : `Ver ${hidden} más `), icon("chevron"));
       };
