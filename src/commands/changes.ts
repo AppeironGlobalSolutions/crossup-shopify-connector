@@ -1,8 +1,8 @@
-import type { ObservationEntity, ObservationInput } from "@crossup/connector";
+import type { ObservationEntity } from "@crossup/connector";
 import { createConnector } from "@crossup/connector";
 import { crossupConfig } from "../config";
 import type { Mapped } from "../mapping/catalog";
-import { mapCatalog, readProductsUpdatedSince, validateAll } from "../sync";
+import { mapCatalog, readProductsUpdatedSince, toObservation, validateAll } from "../sync";
 import { type Deps, topReasons } from "./deps";
 
 export interface ChangesFlags {
@@ -59,19 +59,10 @@ export async function changes(deps: Deps, flags: ChangesFlags): Promise<void> {
   // En orden: un variant cuyo ítem todavía no llegó no tiene a quién colgarse.
   for (const [entity, observations] of groups) {
     if (observations.length === 0) continue;
-    const result = await connector.observe(observations.map((o) => toInput(entity, o)));
+    const result = await connector.observe(observations.map((o) => toObservation(entity, o)));
     deps.log(
       `${entity}: aceptadas ${result.accepted}, sin cambios ${result.unchanged}, ` +
         `viejas ${result.stale}, cuarentena ${result.quarantined.length}`,
     );
   }
-}
-
-function toInput(entity: ObservationEntity, observation: Mapped<unknown>): ObservationInput {
-  return {
-    entity,
-    external_id: observation.external_id,
-    document: observation.document,
-    ...(observation.source_updated_at ? { source_updated_at: observation.source_updated_at } : {}),
-  } as ObservationInput;
 }

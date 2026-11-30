@@ -2,6 +2,7 @@ import type {
   AvailabilityDocument,
   ItemDocument,
   ObservationEntity,
+  ObservationInput,
   TaxonomyNodeDocument,
   VariantDocument,
 } from "@crossup/connector";
@@ -192,7 +193,7 @@ export async function readOrders(
     (count) => progress?.(`órdenes leídas: ${count}`),
   );
   for (const order of orders) {
-    if (order.lineItems.pageInfo.hasNextPage) await completeLines(admin, order);
+    if (order.lineItems.pageInfo.hasNextPage) await completeOrderLines(admin, order);
   }
   return orders;
 }
@@ -202,7 +203,11 @@ export function ordersWithExtraLinePages(orders: OrderNode[]): number {
   return orders.filter((order) => (order.lineItems.extraPages ?? 0) > 0).length;
 }
 
-async function completeLines(admin: ShopifyAdmin, order: OrderNode): Promise<void> {
+/** Pide las líneas de una orden que no entraron en la primera página (más de 20). */
+export async function completeOrderLines(
+  admin: Pick<ShopifyAdmin, "query">,
+  order: OrderNode,
+): Promise<void> {
   let after = order.lineItems.pageInfo.endCursor ?? null;
   let extraPages = 0;
   while (after) {
@@ -218,4 +223,22 @@ async function completeLines(admin: ShopifyAdmin, order: OrderNode): Promise<voi
   }
   order.lineItems.pageInfo = { hasNextPage: false, endCursor: null };
   order.lineItems.extraPages = extraPages;
+}
+
+/** Una observación de `observe` a partir de un documento mapeado. */
+export function toObservation(
+  entity: ObservationEntity,
+  mapped: Mapped<unknown>,
+): ObservationInput {
+  return {
+    entity,
+    external_id: mapped.external_id,
+    document: mapped.document,
+    ...(mapped.source_updated_at ? { source_updated_at: mapped.source_updated_at } : {}),
+  } as ObservationInput;
+}
+
+/** La baja de una entidad: sin documento. SalesPilot arrastra variantes y stock de un ítem. */
+export function deletion(entity: ObservationEntity, externalId: string): ObservationInput {
+  return { entity, external_id: externalId, operation: "delete" } as ObservationInput;
 }

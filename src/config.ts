@@ -47,6 +47,37 @@ export function readCredentials(env: Env = process.env): Credentials {
   return { clientId, clientSecret };
 }
 
+/** La ruta del receptor de webhooks en el deploy de Vercel. */
+export const WEBHOOK_PATH = "/api/webhooks/shopify";
+
+export interface WebhookConfig {
+  /** `SHOPIFY_WEBHOOKS=on`: la corrida de cada hora mantiene las suscripciones. */
+  enabled: boolean;
+  /** La URL a la que Shopify manda los avisos. */
+  url?: string;
+}
+
+const ON = new Set(["1", "true", "on", "yes", "si", "sí"]);
+
+/**
+ * Los webhooks son opcionales. La URL sale de `SHOPIFY_WEBHOOK_URL` o, en
+ * Vercel, del dominio de producción del proyecto
+ * (`VERCEL_PROJECT_PRODUCTION_URL`, que Vercel expone solo). Tiene que ser
+ * HTTPS: Shopify no manda a otra cosa.
+ */
+export function webhookConfig(env: Env = process.env): WebhookConfig {
+  const enabled = ON.has((env.SHOPIFY_WEBHOOKS ?? "").trim().toLowerCase());
+  const explicit = env.SHOPIFY_WEBHOOK_URL?.trim();
+  const host = env.VERCEL_PROJECT_PRODUCTION_URL?.trim()
+    .replace(/^https?:\/\//, "")
+    .replace(/\/+$/, "");
+  const url = explicit || (host ? `https://${host}${WEBHOOK_PATH}` : undefined);
+  if (url && !/^https:\/\/[^\s/]+\/\S*$/.test(url)) {
+    throw new Error("SHOPIFY_WEBHOOK_URL tiene que ser una URL https://… completa.");
+  }
+  return url ? { enabled, url } : { enabled };
+}
+
 /** La conexión custom en CrossUp. Sólo hace falta para mandar (`--send`). */
 export interface CrossupConfig {
   baseUrl: string;

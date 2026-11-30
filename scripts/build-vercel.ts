@@ -1,11 +1,14 @@
 /**
- * Arma la salida de Vercel (Build Output API v3): dos funciones y sus crons,
- * como pide la documentación del conector custom.
+ * Arma la salida de Vercel (Build Output API v3): dos crons, como pide la
+ * documentación del conector custom, y el receptor de webhooks.
  *
  * - `api/cron/sync`, cada hora: el camino incremental (productos que
  *   cambiaron y órdenes), por `observe`.
  * - `api/cron/snapshot`, una vez por día: el catálogo entero, que da de baja
  *   lo que se borró sin avisar.
+ * - `api/webhooks/shopify`, sin cron: los avisos de Shopify, si los prendés.
+ *   Va sin los helpers de Vercel: la firma se calcula sobre el cuerpo crudo y
+ *   nadie tiene que leerlo antes.
  *
  * Cada función va en un solo archivo, empaquetado con `Bun.build`: el código
  * usa imports sin extensión (moduleResolution «Bundler») y Node no los
@@ -15,16 +18,42 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 
 const output = ".vercel/output";
 
-const FUNCTIONS = [
-  { name: "sync", entry: "src/vercel/sync.ts", schedule: "17 * * * *" },
+interface VercelFunction {
+  route: string;
+  entry: string;
+  schedule?: string;
+  helpers: boolean;
+  maxDuration: number;
+}
+
+const FUNCTIONS: VercelFunction[] = [
+  {
+    route: "api/cron/sync",
+    entry: "src/vercel/sync.ts",
+    schedule: "17 * * * *",
+    helpers: true,
+    maxDuration: 300,
+  },
   // 06:47 UTC son las 03:47 en la Argentina.
-  { name: "snapshot", entry: "src/vercel/snapshot.ts", schedule: "47 6 * * *" },
-] as const;
+  {
+    route: "api/cron/snapshot",
+    entry: "src/vercel/snapshot.ts",
+    schedule: "47 6 * * *",
+    helpers: true,
+    maxDuration: 300,
+  },
+  {
+    route: "api/webhooks/shopify",
+    entry: "src/vercel/webhook.ts",
+    helpers: false,
+    maxDuration: 60,
+  },
+];
 
 await rm(output, { recursive: true, force: true });
 
 for (const fn of FUNCTIONS) {
-  const dir = `${output}/functions/api/cron/${fn.name}.func`;
+  const dir = `${output}/functions/${fn.route}.func`;
   await mkdir(dir, { recursive: true });
   const result = await Bun.build({
     entrypoints: [fn.entry],
@@ -40,7 +69,13 @@ for (const fn of FUNCTIONS) {
   await writeFile(
     `${dir}/.vc-config.json`,
     `${JSON.stringify(
-      { runtime: "nodejs22.x", handler: "index.mjs", launcherType: "Nodejs", shouldAddHelpers: true, maxDuration: 300 },
+      {
+        runtime: "nodejs22.x",
+        handler: "index.mjs",
+        launcherType: "Nodejs",
+        shouldAddHelpers: fn.helpers,
+        maxDuration: fn.maxDuration,
+      },
       null,
       2,
     )}\n`,
@@ -52,10 +87,14 @@ await writeFile(
   `${JSON.stringify(
     {
       version: 3,
-      crons: FUNCTIONS.map((fn) => ({ path: `/api/cron/${fn.name}`, schedule: fn.schedule })),
+      crons: FUNCTIONS.filter((fn) => fn.schedule).map((fn) => ({
+        path: `/${fn.route}`,
+        schedule: fn.schedule,
+      })),
     },
     null,
     2,
   )}\n`,
 );
-for (const fn of FUNCTIONS) console.log(`listo: /api/cron/${fn.name} (${fn.schedule})`);
+for (const fn of FUNCTIONS)
+  console.log(`listo: /${fn.route}${fn.schedule ? ` (${fn.schedule})` : ""}`);

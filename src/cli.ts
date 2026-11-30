@@ -2,6 +2,7 @@ import { changes } from "./commands/changes";
 import { inspect } from "./commands/inspect";
 import { orders } from "./commands/orders";
 import { snapshot } from "./commands/snapshot";
+import { webhooks } from "./commands/webhooks";
 import { buildDeps } from "./deps-factory";
 
 const USAGE = `crossup-shopify-connector — tu tienda Shopify → CrossUp
@@ -11,8 +12,10 @@ const USAGE = `crossup-shopify-connector — tu tienda Shopify → CrossUp
   bun run src/cli.ts orders [--since=AAAA-MM-DD] [--by=updated] [--send]
   bun run src/cli.ts changes --since=AAAA-MM-DDTHH:MM:SSZ [--send]
                                                 productos que cambiaron desde esa hora (UTC)
+  bun run src/cli.ts webhooks [--url=https://…] [--apply | --remove]
+                                                los avisos de Shopify: en seco muestra el plan
 
-Sin --send no se manda nada a SalesPilot.`;
+Sin --send no se manda nada a SalesPilot; sin --apply no se toca nada en Shopify.`;
 
 function parseFlags(args: string[]): Record<string, string | true> {
   const flags: Record<string, string | true> = {};
@@ -55,6 +58,13 @@ async function main(): Promise<void> {
         throw new Error("changes necesita --since=AAAA-MM-DDTHH:MM:SSZ (UTC).");
       }
       await changes(deps, { send, since: flags.since });
+      break;
+    case "webhooks":
+      await webhooks(deps, {
+        apply: flags.apply === true,
+        remove: flags.remove === true,
+        url: typeof flags.url === "string" ? flags.url : undefined,
+      });
       break;
     default:
       throw new Error(`Comando desconocido: ${command}\n\n${USAGE}`);
