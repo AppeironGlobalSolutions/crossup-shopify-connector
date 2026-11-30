@@ -1,11 +1,13 @@
 /**
  * Arma la salida de Vercel (Build Output API v3): dos crons, como pide la
- * documentación del conector custom, y el receptor de webhooks.
+ * documentación del conector custom, la carga inicial y el receptor de webhooks.
  *
  * - `api/cron/sync`, cada hora: el camino incremental (productos que
  *   cambiaron y órdenes), por `observe`.
  * - `api/cron/snapshot`, una vez por día: el catálogo entero, que da de baja
  *   lo que se borró sin avisar.
+ * - `api/setup`, sin cron: la carga inicial, una vez después de desplegar
+ *   (`POST` con el `Bearer` de CRON_SECRET).
  * - `api/webhooks/shopify`, sin cron: los avisos de Shopify, si los prendés.
  *   Va sin los helpers de Vercel: la firma se calcula sobre el cuerpo crudo y
  *   nadie tiene que leerlo antes.
@@ -39,6 +41,12 @@ const FUNCTIONS: VercelFunction[] = [
     route: "api/cron/snapshot",
     entry: "src/vercel/snapshot.ts",
     schedule: "47 6 * * *",
+    helpers: true,
+    maxDuration: 300,
+  },
+  {
+    route: "api/setup",
+    entry: "src/vercel/setup.ts",
     helpers: true,
     maxDuration: 300,
   },

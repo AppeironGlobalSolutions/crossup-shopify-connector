@@ -12,13 +12,28 @@ el snippet del tema que muestra las recomendaciones y ata cada venta.
 La guía con capturas y el porqué de cada paso:
 [docs.crossup.ai · Tu tienda Shopify](https://docs.crossup.ai/es/conectores/tienda-shopify).
 
+## Cómo llega tu catálogo a CrossUp
+
+**Una vez, al conectar: la carga inicial.** El catálogo entero y las órdenes
+del último año, en un solo paso ([5 · La carga inicial](#5--la-carga-inicial-una-vez)).
+Con las órdenes, CrossUp sabe desde el primer día qué se compra con qué.
+
+**Después, una de tres formas:**
+
+| Forma | Cómo se prende | Cuánto tarda un cambio | Qué corre |
+|---|---|---|---|
+| A mano | Nada: corrés `bun run snapshot -- --send` y `bun run orders -- --send` cuando quieras | Hasta que lo corras | Nada solo |
+| Programada | Desplegar en Vercel ([4](#4--que-corra-solo-en-vercel)) | Hasta una hora | Cada hora, los productos que cambiaron y las órdenes; cada día, el catálogo entero |
+| En tiempo real | `SHOPIFY_WEBHOOKS=on` ([7](#7--tiempo-real-con-webhooks-opcional)) | Segundos | Los avisos de Shopify, con las dos corridas programadas de red |
+
 ## Lo que vas a necesitar
 
 - Una cuenta en el admin de CrossUp.
 - Ser dueño de la organización de Shopify de tu tienda, o tener el rol
   **App developer** en ella.
 - [Bun](https://bun.sh) 1.3 o más nuevo, para probar en tu máquina.
-- Una cuenta de Vercel, si querés que corra solo.
+- Un team de Vercel **Pro**, si querés que corra solo: en Hobby, Vercel sólo
+  deja crons diarios y rechaza el deploy por el de cada hora.
 
 ## 1 · CrossUp: tu conexión y tus claves
 
@@ -52,12 +67,11 @@ dirección, notas ni IP de nadie, y un test lo verifica (`test/queries.test.ts`)
 bun install
 cp .env.example .env                      # completá las variables
 bun run inspect                           # token, tienda y totales
-bun run snapshot                          # el catálogo en seco: lo lee, lo mapea y lo valida
-bun run snapshot -- --send                # lo manda a CrossUp
-bun run orders -- --since=2026-01-01 --send   # las órdenes desde esa fecha
+bun run initial                           # la carga inicial en seco: lee, mapea y valida
 ```
 
 Sin `--send` no se manda nada. Lo que se imprime son conteos, nunca una orden.
+Para mandar, seguí en [5 · La carga inicial](#5--la-carga-inicial-una-vez).
 
 ## 4 · Que corra solo, en Vercel
 
@@ -80,11 +94,47 @@ A mano es lo mismo:
 | `/api/cron/sync` | Cada hora, en el minuto 17 | Los productos que cambiaron en las últimas dos horas (con variantes y stock) y las órdenes actualizadas desde ayer |
 | `/api/cron/snapshot` | Todos los días a las 06:47 UTC | El catálogo entero; da de baja lo que borraste en Shopify |
 
-¿No querés esperar a la primera corrida? En **Settings → Cron Jobs**, **Run**.
-Los crons contestan 401 sin el `Bearer` de `CRON_SECRET`; el receptor de
+El cron de cada hora pide un team **Pro**: en Hobby, Vercel rechaza el deploy
+(«Hobby accounts are limited to daily cron jobs»).
+
+Después del deploy falta un paso, una sola vez: la carga inicial. Los crons y
+`/api/setup` contestan 401 sin el `Bearer` de `CRON_SECRET`; el receptor de
 webhooks, 401 sin la firma de Shopify; cualquier otra ruta da 404.
 
-## 5 · El snippet en tu tema
+## 5 · La carga inicial, una vez
+
+El catálogo entero, las órdenes del último año y, si prendiste los webhooks,
+los avisos de Shopify. Desde tu máquina, sin tope de tiempo:
+
+```bash
+bun run initial -- --send
+```
+
+O en el deploy, con la misma `CRON_SECRET` de los crons:
+
+```bash
+curl -X POST -H "Authorization: Bearer $CRON_SECRET" \
+  https://<tu-proyecto>.vercel.app/api/setup
+```
+
+| Parte | Qué hace |
+|---|---|
+| `catalog` | El catálogo entero por snapshot: categorías, ítems, variantes y stock |
+| `orders` | Las órdenes creadas en el último año, por `observe`. Más de 60 días pide `read_all_orders` |
+| `webhooks` | Con `SHOPIFY_WEBHOOKS=on`, registra los avisos; si no, no hace nada |
+
+- **Por partes:** `--parts=catalog,orders` o `?parts=orders&since=2026-01-01`.
+  La ruta tiene 300 segundos: si tu tienda no entra, corré las partes por
+  separado o usá tu máquina.
+- **Repetirla no rompe nada:** el snapshot deja el catálogo igual al de
+  Shopify, y lo que ya estaba vuelve como «sin cambios».
+- **Si una parte falla,** las que siguen no corren: arreglalo y volvé a correr
+  esa parte. Los avisos no frenan la carga: si no se registran, lo hace la
+  corrida de cada hora.
+- **Después, solo:** las corridas programadas mantienen el catálogo al día; con
+  webhooks, en segundos.
+
+## 6 · El snippet en tu tema
 
 1. **Tienda online → Temas → Duplicar**: trabajá sobre la copia.
 2. **Editar código → Snippets → Agregar un snippet nuevo**
@@ -182,7 +232,7 @@ queda lo del tema.
   su carrito. El snippet escucha `added_event` para mandar la señal que ata la
   venta. Si el tema no dispara un evento al agregar, la venta no se ata.
 
-## 6 · Tiempo real, con webhooks (opcional)
+## 7 · Tiempo real, con webhooks (opcional)
 
 Con los dos crons, un cambio en Shopify tarda hasta una hora en llegar a
 CrossUp. Con webhooks llega en segundos: Shopify avisa y el conector relee el
@@ -208,8 +258,8 @@ recurso y lo manda.
 
 1. En Vercel, `SHOPIFY_WEBHOOKS=on` en **Production**, y redeploy.
 2. La corrida de cada hora registra los avisos en tu tienda, contra el dominio
-   de producción del proyecto. Para no esperarla, **Run** en
-   `/api/cron/sync`, o desde tu máquina:
+   de producción del proyecto. Para no esperarla, la carga inicial los registra
+   (`/api/setup?parts=webhooks`), o desde tu máquina:
 
    ```bash
    export SHOPIFY_WEBHOOK_URL=https://<tu-proyecto>.vercel.app/api/webhooks/shopify
@@ -267,7 +317,7 @@ sin su permiso no sale la señal que la ata.
 | `CROSSUP_CONNECTION_ID` | Tu `cn_…` | obligatoria para mandar |
 | `CROSSUP_CONNECTOR_TOKEN` | Tu `cct_…` (secreta) | obligatoria para mandar |
 | `CROSSUP_BASE_URL` | La URL del conector custom de CrossUp | `https://salespilot.crossup.ai` |
-| `CRON_SECRET` | La que Vercel manda como `Bearer` a los crons (secreta) | obligatoria en Vercel |
+| `CRON_SECRET` | La que Vercel manda como `Bearer` a los crons, y la que pide `/api/setup` (secreta) | obligatoria en Vercel |
 | `SHOPIFY_WEBHOOKS` | `on` para que la corrida de cada hora mantenga los avisos de Shopify | apagado |
 | `SHOPIFY_WEBHOOK_URL` | La URL del receptor, si no es la de producción de Vercel | `https://<dominio de producción>/api/webhooks/shopify` |
 
@@ -288,7 +338,7 @@ sin su permiso no sale la señal que la ata.
 
 ```bash
 bun run check          # Biome, tsc y los tests
-bun run build:vercel   # arma .vercel/output: las dos corridas, sus crons y el receptor de webhooks
+bun run build:vercel   # arma .vercel/output: las dos corridas y sus crons, la carga inicial y el receptor de webhooks
 ```
 
 ## In English
@@ -296,7 +346,9 @@ bun run build:vercel   # arma .vercel/output: las dos corridas, sus crons y el r
 A template to connect a Shopify store to CrossUp on your own, without the
 CrossUp app. Create an app in your store's own Shopify organization (client
 credentials), register the store in the CrossUp admin (`cn_…`, `cct_…`,
-`spk_…`), deploy this repo to Vercel with the variables above, and add
+`spk_…`), deploy this repo to Vercel with the variables above (the hourly cron
+needs a Pro team), load the full catalog and the last year of orders once with
+`bun run initial -- --send` or `POST /api/setup`, and add
 `theme/snippets/crossup-recommendations.liquid` to your theme. With
 `mode: 'native'` it takes the place of the theme's related products and uses
 the theme's own cards. Optional: set `SHOPIFY_WEBHOOKS=on` and the hourly run
