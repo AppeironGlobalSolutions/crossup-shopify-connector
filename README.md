@@ -149,7 +149,9 @@ recurso y lo manda.
 3. En los logs de Vercel queda una línea por aviso, sólo con conteos:
    `webhook products/update 1539…: 3 observaciones · aceptadas 1, sin cambios 2, …`.
 
-Para apagarlo: `SHOPIFY_WEBHOOKS=off` y `bun run webhooks -- --remove`.
+Para apagarlo: `SHOPIFY_WEBHOOKS=off` en **Production** y redeploy, y después
+`bun run webhooks -- --remove`. Sin el redeploy, la corrida de cada hora los
+vuelve a registrar.
 
 **Lo que conviene saber**
 
