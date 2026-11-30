@@ -16,6 +16,7 @@
     "test": "bun test",
     "check": "bun run lint && bun run typecheck && bun run test",
     "inspect": "bun run src/cli.ts inspect",
+    "initial": "bun run src/cli.ts initial",
     "snapshot": "bun run src/cli.ts snapshot",
     "orders": "bun run src/cli.ts orders",
     "changes": "bun run src/cli.ts changes",

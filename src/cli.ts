@@ -1,4 +1,5 @@
 import { changes } from "./commands/changes";
+import { initial, parseParts } from "./commands/initial";
 import { inspect } from "./commands/inspect";
 import { orders } from "./commands/orders";
 import { snapshot } from "./commands/snapshot";
@@ -8,6 +9,9 @@ import { buildDeps } from "./deps-factory";
 const USAGE = `crossup-shopify-connector — tu tienda Shopify → CrossUp
 
   bun run src/cli.ts inspect                    token, tienda y totales (sólo lectura)
+  bun run src/cli.ts initial [--since=AAAA-MM-DD] [--parts=catalog,orders,webhooks] [--send]
+                                                la carga inicial: catálogo entero, órdenes del
+                                                último año y, con webhooks, los avisos
   bun run src/cli.ts snapshot [--out=dir] [--send]
   bun run src/cli.ts orders [--since=AAAA-MM-DD] [--by=updated] [--send]
   bun run src/cli.ts changes --since=AAAA-MM-DDTHH:MM:SSZ [--send]
@@ -42,6 +46,13 @@ async function main(): Promise<void> {
   switch (command) {
     case "inspect":
       await inspect(deps);
+      break;
+    case "initial":
+      await initial(deps, {
+        send,
+        since: typeof flags.since === "string" ? flags.since : undefined,
+        parts: parseParts(typeof flags.parts === "string" ? flags.parts : undefined),
+      });
       break;
     case "snapshot":
       await snapshot(deps, { send, out: typeof flags.out === "string" ? flags.out : undefined });
