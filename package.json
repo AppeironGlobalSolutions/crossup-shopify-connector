@@ -19,6 +19,7 @@
     "snapshot": "bun run src/cli.ts snapshot",
     "orders": "bun run src/cli.ts orders",
     "changes": "bun run src/cli.ts changes",
+    "webhooks": "bun run src/cli.ts webhooks",
     "build:vercel": "bun run scripts/build-vercel.ts"
   },
   "dependencies": {

@@ -87,6 +87,24 @@ export interface LineItemNode {
   customAttributes: AttributeNode[];
 }
 
+/** La variante que relee un aviso de stock, con el id de su producto. */
+export interface VariantWithProduct extends VariantNode {
+  product: { id: string } | null;
+}
+
+/** Una suscripción de webhook de tu app. `topic` es el valor del enum (`PRODUCTS_UPDATE`). */
+export interface WebhookSubscriptionNode {
+  id: string;
+  topic: string;
+  uri: string | null;
+  includeFields: string[] | null;
+}
+
+export interface UserError {
+  field: string[] | null;
+  message: string;
+}
+
 /** Una orden SIN datos del comprador: la consulta no los pide. */
 export interface OrderNode {
   id: string;

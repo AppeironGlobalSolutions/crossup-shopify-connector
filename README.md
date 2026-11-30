@@ -6,7 +6,7 @@ el snippet del tema que muestra las recomendaciones y ata cada venta.
 
 | Mitad | Qué hace | Dónde corre |
 |---|---|---|
-| Conector (`src/`) | Lee colecciones, productos, variantes, stock y órdenes de Shopify y los manda a CrossUp | Vercel, con dos crons, o cualquier servidor con Bun o Node |
+| Conector (`src/`) | Lee colecciones, productos, variantes, stock y órdenes de Shopify y los manda a CrossUp | Vercel, con dos crons y, si querés, webhooks; o cualquier servidor con Bun o Node |
 | Snippet (`theme/snippets/`) | Pide la recomendación, la muestra, agrega al carrito y avisa cada señal | Tu tema |
 
 La guía con capturas y el porqué de cada paso:
@@ -81,8 +81,8 @@ A mano es lo mismo:
 | `/api/cron/snapshot` | Todos los días a las 06:47 UTC | El catálogo entero; da de baja lo que borraste en Shopify |
 
 ¿No querés esperar a la primera corrida? En **Settings → Cron Jobs**, **Run**.
-Las funciones contestan 401 sin el `Bearer` de `CRON_SECRET`, y cualquier otra
-ruta da 404.
+Los crons contestan 401 sin el `Bearer` de `CRON_SECRET`; el receptor de
+webhooks, 401 sin la firma de Shopify; cualquier otra ruta da 404.
 
 ## 5 · El snippet en tu tema
 
@@ -111,6 +111,65 @@ jsDelivr e inserta los textos como texto, nunca como HTML.
   muestra las recomendaciones pero no manda señales ni guarda nada en su
   navegador.
 
+## 6 · Tiempo real, con webhooks (opcional)
+
+Con los dos crons, un cambio en Shopify tarda hasta una hora en llegar a
+CrossUp. Con webhooks llega en segundos: Shopify avisa y el conector relee el
+recurso y lo manda.
+
+1. Shopify manda el aviso a `/api/webhooks/shopify` de tu deploy. El aviso es
+   corto: trae el id y la fecha, nunca el documento entero ni datos de
+   compradores.
+2. El conector verifica la firma con la clave secreta de tu app y contesta 200
+   enseguida: Shopify corta a los 5 segundos.
+3. En segundo plano relee el recurso por GraphQL, con las mismas consultas de
+   la corrida de cada hora, y lo manda por `observe` en una sola llamada.
+
+| Aviso | Qué manda el conector |
+|---|---|
+| `products/create`, `products/update` | El ítem, sus variantes y su stock |
+| `products/delete` | La baja del ítem; CrossUp da de baja sus variantes y su stock |
+| `inventory_levels/update` | La disponibilidad de esa variante |
+| `collections/create`, `collections/update`, `collections/delete` | La categoría, o su baja |
+| `orders/create`, `orders/updated` | La orden, sin datos del comprador |
+
+**Cómo se prende**
+
+1. En Vercel, `SHOPIFY_WEBHOOKS=on` en **Production**, y redeploy.
+2. La corrida de cada hora registra los avisos en tu tienda, contra el dominio
+   de producción del proyecto. Para no esperarla, **Run** en
+   `/api/cron/sync`, o desde tu máquina:
+
+   ```bash
+   export SHOPIFY_WEBHOOK_URL=https://<tu-proyecto>.vercel.app/api/webhooks/shopify
+   bun run webhooks                  # qué hay y qué haría, sin tocar nada
+   bun run webhooks -- --apply       # lo deja como tiene que estar
+   ```
+
+3. En los logs de Vercel queda una línea por aviso, sólo con conteos:
+   `webhook products/update 1539…: 3 observaciones · aceptadas 1, sin cambios 2, …`.
+
+Para apagarlo: `SHOPIFY_WEBHOOKS=off` y `bun run webhooks -- --remove`.
+
+**Lo que conviene saber**
+
+- **Los crons siguen siendo la red.** La corrida de cada hora relee lo que
+  cambió en las últimas dos horas y la diaria, el catálogo entero: lo que un
+  aviso no trajo entra igual. Con webhooks, la de cada hora además revisa que
+  los avisos sigan registrados.
+- **Shopify borra una suscripción si sus entregas fallan seguidas.** La corrida
+  de cada hora la vuelve a crear.
+- **Las órdenes por webhook piden acceso a datos protegidos de clientes
+  (nivel 1).** Una app de tu organización instalada en tu tienda lo tiene; una
+  app creada desde una tienda en plan Basic o Starter, no. Si Shopify rechaza
+  esos avisos, el resto queda en tiempo real y las órdenes siguen por la
+  corrida de cada hora.
+- **CrossUp limita cuántas entregas por minuto acepta de cada conexión.** En
+  una edición masiva, lo que no entra en el momento entra en la corrida de
+  cada hora.
+- **El receptor tiene que ser público.** Con la protección estándar de Vercel
+  el dominio de producción lo es.
+
 ## Cómo se ata la venta
 
 El snippet manda el token del carrito de Shopify como `cartId`, sin la parte
@@ -136,6 +195,8 @@ sin su permiso no sale la señal que la ata.
 | `CROSSUP_CONNECTOR_TOKEN` | Tu `cct_…` (secreta) | obligatoria para mandar |
 | `CROSSUP_BASE_URL` | La URL del conector custom de CrossUp | `https://salespilot.crossup.ai` |
 | `CRON_SECRET` | La que Vercel manda como `Bearer` a los crons (secreta) | obligatoria en Vercel |
+| `SHOPIFY_WEBHOOKS` | `on` para que la corrida de cada hora mantenga los avisos de Shopify | apagado |
+| `SHOPIFY_WEBHOOK_URL` | La URL del receptor, si no es la de producción de Vercel | `https://<dominio de producción>/api/webhooks/shopify` |
 
 ## Lo que manda
 
@@ -147,12 +208,14 @@ sin su permiso no sale la señal que la ata.
   comprador.
 - **Si algo falla, no se da de baja nada:** el catálogo se lee entero antes de
   abrir el snapshot, y un snapshot vacío no se cierra.
+- **Con webhooks, lo mismo, en segundos:** cada aviso se relee y se manda con
+  los mismos mapeos. Lo repetido vuelve como «sin cambios» y no genera trabajo.
 
 ## Desarrollo
 
 ```bash
 bun run check          # Biome, tsc y los tests
-bun run build:vercel   # arma .vercel/output: las dos funciones y sus crons
+bun run build:vercel   # arma .vercel/output: las dos corridas, sus crons y el receptor de webhooks
 ```
 
 ## In English
@@ -161,7 +224,9 @@ A template to connect a Shopify store to CrossUp on your own, without the
 CrossUp app. Create an app in your store's own Shopify organization (client
 credentials), register the store in the CrossUp admin (`cn_…`, `cct_…`,
 `spk_…`), deploy this repo to Vercel with the variables above, and add
-`theme/snippets/crossup-recommendations.liquid` to your theme. Full guide:
+`theme/snippets/crossup-recommendations.liquid` to your theme. Optional: set
+`SHOPIFY_WEBHOOKS=on` and the hourly run registers Shopify webhooks, so changes
+arrive in seconds instead of within the hour. Full guide:
 [docs.crossup.ai · Your Shopify store](https://docs.crossup.ai/en/conectores/tienda-shopify).
 
 ## Licencia
