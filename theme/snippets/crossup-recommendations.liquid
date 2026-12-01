@@ -197,6 +197,10 @@
   .cu-ui { font-family: var(--cu-font, inherit); color: var(--cu-fg, inherit); line-height: 1.4; }
   .cu-ui *, .cu-ui *::before, .cu-ui *::after { box-sizing: border-box; }
   .cu-ui button { font: inherit; }
+  /* Los temas estilan `button` entero (Hyper: alto fijo, padding, inline-flex, mayúsculas). Los botones
+     de CrossUp arrancan de cero y cada uno define lo suyo: con :where() esto pesa lo mismo que
+     `button` y gana por venir después, y la regla de cada botón pesa más. */
+  :where(.cu-ui) button { height: auto; min-width: 0; padding: 0; line-height: inherit; text-transform: none; letter-spacing: normal; }
   .cu-ui a { color: inherit; text-decoration: none; }
   .cu-ui img { display: block; max-width: 100%; }
   .cu-ui ul { list-style: none; margin: 0; padding: 0; }
@@ -224,7 +228,7 @@
   .cu-price s { font-weight: 400; font-size: 0.86em; color: var(--cu-muted); }
 
   .cu-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-  .cu-chip { min-height: 32px; padding: 0 10px; border: 1px solid var(--cu-border); border-radius: var(--cu-btn-radius); background: transparent; color: var(--cu-fg); font-size: 13px; cursor: pointer; }
+  .cu-chip { display: inline-flex; align-items: center; justify-content: center; min-height: 32px; padding: 0 10px; border: 1px solid var(--cu-border); border-radius: var(--cu-btn-radius); background: transparent; color: var(--cu-fg); font-size: 13px; cursor: pointer; }
   .cu-chip[aria-pressed="true"] { border-color: var(--cu-fg); box-shadow: inset 0 0 0 1px var(--cu-fg); }
   .cu-chip:disabled { opacity: 0.55; cursor: default; }
 
@@ -325,9 +329,9 @@
   .cu-hstrip { display: grid; grid-auto-flow: column; grid-auto-columns: calc((100% - 3 * 16px) / 4); gap: 16px; }
   .cu-home--simple .cu-hstrip { grid-auto-columns: min(360px, 100%); justify-content: center; }
   .cu-hcard-slot { display: flex; min-width: 0; }
-  .cu-hcard { display: flex; flex-direction: column; width: 100%; padding: 0; overflow: hidden; border: 1px solid var(--cu-border); border-radius: var(--cu-radius); background: var(--cu-bg); color: var(--cu-fg); text-align: left; cursor: pointer; }
+  .cu-hcard { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; width: 100%; padding: 0; overflow: hidden; border: 1px solid var(--cu-border); border-radius: var(--cu-radius); background: var(--cu-bg); color: var(--cu-fg); text-align: left; cursor: pointer; }
   /* overflow: con aspect-ratio, el contenido alto estira la caja si no se recorta. */
-  .cu-hcard__media { position: relative; display: block; aspect-ratio: 4 / 5; min-height: 0; overflow: hidden; }
+  .cu-hcard__media { position: relative; display: block; flex: none; aspect-ratio: 4 / 5; min-height: 0; overflow: hidden; }
   .cu-hcard .cu-media > img, .cu-trigger .cu-media img { transition: transform 0.6s ease; }
   .cu-hcard:hover .cu-media > img, .cu-trigger:hover .cu-media img { transform: scale(1.03); }
   .cu-hcard__bag { position: absolute; bottom: 14px; left: 50%; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: var(--cu-btn-bg); color: var(--cu-btn-fg); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18); transform: translateX(-50%); transition: transform 0.2s; }
