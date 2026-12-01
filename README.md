@@ -181,6 +181,8 @@ En `theme.liquid`, antes de `</body>`:
   cantidad. El carrito lateral del tema espera y se abre al cerrarlo.
 - **Carrito (`carousel`):** en el carrito lateral, en el lugar de sus
   recomendaciones, y en la página del carrito, después del formulario.
+- **Home (`home`):** los combos de la tienda en una sección propia de la página
+  de inicio. Ver [Combos de la home](#combos-de-la-home).
 - **Señales:** impresión, click, `add_to_cart` con el token del carrito,
   `dismiss` si cierra el popup sin tomar nada y `checkout_started` al ir a pagar.
 - **Otro tema:** los valores por defecto son los de Hyper. Indicá `pdp_anchor`,
@@ -209,6 +211,38 @@ panel), el snippet dibuja el combo en vez de la lista, en el mismo lugar:
   mismo envío) y `dismiss` si cierra el popup sin tomarlo. En la ficha, cerrar o
   irse no manda nada.
 - **Textos:** `combo_title`, `combo_popup_title`, `combo_button` y `combo_close`.
+
+### Combos de la home
+
+Con `home` en los momentos, la página de inicio muestra los combos que CrossUp
+arma para la tienda, en una sección propia:
+
+```liquid
+{% render 'crossup-recommendations', moments: 'pdp,cart,carousel,home', key: 'spk_…', connection: 'cn_…' %}
+```
+
+- **Dónde:** después de la primera sección con productos de la home
+  (`home_anchor`, por defecto `main .shopify-section:has(.product-card)`, y
+  `home_position`, por defecto `afterend`). Para un lugar exacto, un bloque
+  **Liquid personalizado** en la home con `surface: 'home'` la deja donde está
+  el bloque.
+- **Uno o varios:** si CrossUp los pide en carrusel, van todos en una tira que
+  se desliza; si no, va el primero. Cada combo tiene el mismo armado que en la
+  ficha: casillas, variantes, el total y un botón que lo agrega entero en un
+  solo pedido. Lo que ya está en el carrito queda «Ya en tu carrito», y un
+  combo que entra entero por otro lado sale de la tira.
+- **El título y el subtítulo** vienen de CrossUp, como los configura la tienda.
+  Si no vienen, `home_title` (por defecto, «Combos para vos») y `home_subtitle`.
+- **El diseño:** los bordes y la letra del título se copian de la sección de al
+  lado; los colores y los botones, del tema.
+- **Cuándo se piden:** cuando el lugar está por verse, así una visita que no
+  baja no gasta un pedido. Si la tienda no tiene combos para la home, no se
+  dibuja nada.
+- **Señales:** una impresión por combo cuando se ve (en la tira, con su lugar),
+  los clicks y un `add_to_cart` por producto, con la decisión de ese combo.
+- **El SDK:** con `@crossup/storefront` 0.3 el pedido sale por `getBundles`.
+  Con la 0.2, que es la que carga hoy el snippet, se arma igual, sin el
+  contexto del navegador, que es opcional.
 
 ### Modo nativo: en el lugar de los relacionados del tema
 

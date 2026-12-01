@@ -7,7 +7,8 @@
   - moments: qué momentos atiende, separados por coma:
     - pdp: una lista en la caja de compra de la ficha («¡No te lo pierdas!»);
     - cart: un popup al agregar al carrito; el carrito lateral del tema se abre al cerrarlo;
-    - carousel: las recomendaciones dentro del carrito lateral y en la página del carrito.
+    - carousel: las recomendaciones dentro del carrito lateral y en la página del carrito;
+    - home: los combos de la página de inicio, en una sección propia (ver «Combos de la home»).
   - key: tu clave de storefront (spk_…). Es pública: puede ir en el tema.
   - connection: tu cn_….
   Dónde va cada uno. Los valores por defecto son los del tema Hyper:
@@ -20,19 +21,28 @@
   - added_event: el evento que dispara el tema al agregar (por defecto, 'product-ajax:added').
   Textos: pdp_title, popup_title, popup_button, popup_close, cart_title y cart_button.
   - placement: el prefijo de cada pedido (por defecto, 'shopify': shopify-pdp, shopify-add-to-cart,
-    shopify-carousel-drawer y shopify-carousel-page).
+    shopify-carousel-drawer, shopify-carousel-page y shopify-home).
   Combos: si la ficha o el popup reciben un combo de CrossUp, se dibuja el combo en vez de la
   lista: cada producto con su casilla y su variante, el total de lo que se suma y un botón que
   agrega todo junto. El producto de la ficha va con la variante elegida en el formulario del
   tema, y lo que ya está en el carrito queda marcado y no se vuelve a agregar. El descuento del
   combo no se muestra: la API no lo trae y Shopify no lo aplicaría solo.
   Textos: combo_title, combo_popup_title, combo_button y combo_close.
+  Combos de la home (home): en la página de inicio, los combos que CrossUp arma para la tienda, en
+  una sección propia después de la primera sección con productos. Si CrossUp los pide en carrusel,
+  van en una tira que se desliza; si no, va el primero. Cada combo tiene el mismo armado que en la
+  ficha y se agrega entero en un solo pedido. El título y el subtítulo vienen de CrossUp y, si no
+  vienen, home_title (por defecto, «Combos para vos») y home_subtitle. home_anchor y home_position:
+  dónde va la sección (por defecto, 'main .shopify-section:has(.product-card)' y 'afterend'). Los
+  combos se piden cuando el lugar está por verse.
 
   Un solo momento, donde se pone el snippet (en un bloque «Liquid personalizado»):
     {% render 'crossup-recommendations', surface: 'pdp', key: 'spk_…', connection: 'cn_…' %}
     {% render 'crossup-recommendations', surface: 'carousel', key: 'spk_…', connection: 'cn_…' %}
+    {% render 'crossup-recommendations', surface: 'home', key: 'spk_…', connection: 'cn_…' %}
 
-  - surface: 'pdp' en la ficha de producto, 'carousel' en la página del carrito.
+  - surface: 'pdp' en la ficha de producto, 'carousel' en la página del carrito y 'home' para los
+    combos de la home, donde está el bloque.
   Opcionales:
   - mode: 'block' (por defecto) dibuja un bloque propio. 'native', sólo en la ficha, ocupa el
     lugar de las recomendaciones del tema y usa sus tarjetas; si CrossUp no tiene qué
@@ -87,6 +97,10 @@
   assign cu_combo_popup_title = combo_popup_title | default: 'Completá tu combo'
   assign cu_combo_button = combo_button | default: 'Agregar combo al carrito'
   assign cu_combo_close = combo_close | default: 'No, gracias'
+  assign cu_home_title = home_title | default: 'Combos para vos'
+  assign cu_home_subtitle = home_subtitle | default: ''
+  assign cu_home_anchor = home_anchor | default: 'main .shopify-section:has(.product-card)'
+  assign cu_home_position = home_position | default: 'afterend'
   assign cu_drawer = drawer | default: 'cart-drawer'
   assign cu_drawer_anchor = drawer_anchor | default: 'cart-drawer-products-recommendation'
   assign cu_cart_anchor = cart_anchor | default: '.cart__form'
@@ -130,6 +144,10 @@
   data-combo-popup-title="{{ cu_combo_popup_title | escape }}"
   data-combo-button="{{ cu_combo_button | escape }}"
   data-combo-close="{{ cu_combo_close | escape }}"
+  data-home-title="{{ cu_home_title | escape }}"
+  data-home-subtitle="{{ cu_home_subtitle | escape }}"
+  data-home-anchor="{{ cu_home_anchor | escape }}"
+  data-home-position="{{ cu_home_position | escape }}"
   data-drawer="{{ cu_drawer | escape }}"
   data-drawer-anchor="{{ cu_drawer_anchor | escape }}"
   data-cart-anchor="{{ cu_cart_anchor | escape }}"
@@ -326,6 +344,26 @@
     .cu-combo--cards .cu-plus > span { top: calc((100cqw - (var(--n) - 1) * 40px) / var(--n) / 2); }
   }
 
+  /* Home: los combos en una sección propia, con el ancho y el título de las secciones del tema. */
+  .cu-home { box-sizing: border-box; width: 100%; max-width: 1200px; margin: clamp(24px, 4vw, 48px) auto; padding: 0 20px; }
+  .cu-home--here { max-width: none; margin: 24px 0; padding: 0; }
+  .cu-home__head { margin: 0 0 20px; }
+  .cu-home__title { margin: 0; font-size: 1.5em; font-weight: 600; line-height: 1.25; color: var(--cu-heading, var(--cu-fg)); }
+  .cu-home__subtitle { margin: 6px 0 0; color: var(--cu-muted); }
+  .cu-home .cu-combo__box { display: flex; flex-direction: column; width: 100%; }
+  .cu-home__members { padding: 16px; }
+  .cu-home .cu-combo__foot { margin-top: auto; }
+  .cu-home--simple .cu-combo__box { max-width: 900px; }
+  .cu-home--simple.cu-home--center .cu-combo__box { margin: 0 auto; }
+  .cu-home .cu-track { grid-auto-columns: calc((100% - 16px) / 2); }
+  .cu-home .cu-nav { top: calc(50% - 18px); }
+  @media (min-width: 750px) {
+    .cu-home--simple .cu-combo__foot { grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 20px; }
+    .cu-home--simple .cu-combo__total { justify-content: flex-start; gap: 20px; }
+    .cu-home--simple .cu-combo__foot .cu-btn--block { width: auto; min-width: 260px; }
+    .cu-home--simple .cu-combo__notes { grid-column: 1 / -1; }
+  }
+
   @media (max-width: 749px) {
     .cu-modal__foot--combo { flex-direction: column; align-items: stretch; }
     .cu-combo__actions { flex-direction: column-reverse; }
@@ -335,6 +373,10 @@
     .cu-modal__foot .cu-btn { width: 100%; }
     .cu-track, .cu-cart--page .cu-track { grid-auto-columns: 46%; gap: 12px; }
     .cu-nav { display: none; }
+  }
+  @media (max-width: 749px) {
+    .cu-home .cu-track { grid-auto-columns: 88%; gap: 12px; }
+    .cu-home__members { padding: 0; }
   }
   @keyframes cu-fade { from { opacity: 0; } }
   @keyframes cu-rise { from { opacity: 0; transform: translateY(12px) scale(0.98); } }
@@ -355,6 +397,8 @@
   if (!cfg.root) cfg.root = "/";
   if (!cfg.root.endsWith("/")) cfg.root = `${cfg.root}/`;
   const moments = new Set(String(cfg.moments || "").split(",").map((name) => name.trim()).filter(Boolean));
+  // La tira de la home puesta con surface: 'home', sin moments: va donde está el snippet.
+  const homeHere = moments.size === 0 && cfg.surface === "home";
 
   // Las cookies de análisis, con la API de privacidad de Shopify. Sin la API, no
   // hay banner que respetar.
@@ -931,9 +975,11 @@
   };
 
   const startMoments = async () => {
-    if (window.__crossupMoments) return;
-    window.__crossupMoments = true;
-    const { state, crossup, signals, resolveItem, decide } = await boot();
+    // Una vez por página. La tira de la home puesta con surface: 'home' cuenta aparte.
+    const once = homeHere ? "__crossupHomeHere" : "__crossupMoments";
+    if (window[once]) return;
+    window[once] = true;
+    const { consent, state, crossup, signals, resolveItem, canonicalCart, decide } = await boot();
     const placement = (name) => `${cfg.placement || "shopify"}-${name}`;
 
     // Quién escucha los cambios del carrito: cada momento saca lo que ya está adentro.
@@ -1448,6 +1494,142 @@
       }
     }
 
+    // ── home: los combos de la tienda en la página de inicio, en una sección propia. ──
+    // El pedido: con @crossup/storefront 0.3 sale por el SDK. La 0.2 no tiene getBundles y se arma
+    // acá con lo mismo, sin el contexto del navegador, que es opcional.
+    const homeBundles = async () => {
+      if (typeof crossup.tryGetBundles === "function") return crossup.tryGetBundles({ placement: "home", placementKey: placement("home") });
+      try {
+        const visitor = consent ? crossup.visitor?.() : undefined;
+        const base = String(cfg.baseUrl || "https://api.crossup.ai/salespilot").replace(/\/+$/, "");
+        const response = await fetch(`${base}/v1/bundles`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "application/json", Authorization: `Bearer ${cfg.key}` },
+          body: JSON.stringify({ connection_id: cfg.connection, placement: "home", placement_key: placement("home"), ...(visitor ? { visitor } : {}) }),
+        });
+        return response.ok ? await response.json() : null;
+      } catch {
+        return null;
+      }
+    };
+    // Se pide cuando el lugar está por verse: quien no baja hasta ahí no gasta un pedido.
+    const soon = (element) =>
+      new Promise((resolve) => {
+        if (!element || !("IntersectionObserver" in window)) return resolve();
+        const observer = new IntersectionObserver((entries) => {
+          if (!entries.some((entry) => entry.isIntersecting)) return;
+          observer.disconnect();
+          resolve();
+        }, { rootMargin: "600px 0px" });
+        observer.observe(element);
+      });
+    // La sección se ve como las del tema: los bordes de su contenedor (ancho máximo y márgenes
+    // internos) y la letra y la alineación de su título, de la sección de al lado. Sin de dónde
+    // copiar, quedan los de acá.
+    const frame = (section, head, heading, near) => {
+      if (!near) return;
+      const inner = [".page-width", ".container"].map((selector) => near.querySelector(selector)).find(Boolean);
+      if (inner) {
+        const box = getComputedStyle(inner);
+        Object.assign(section.style, { maxWidth: box.maxWidth, paddingLeft: box.paddingLeft, paddingRight: box.paddingRight, boxSizing: box.boxSizing });
+      }
+      const model = ["h2", ".h2", ".section__heading"].map((selector) => near.querySelector(selector)).find(Boolean);
+      if (!model) return;
+      const font = getComputedStyle(model);
+      for (const name of ["font-family", "font-size", "font-weight", "font-style", "letter-spacing", "text-transform", "line-height"]) {
+        heading.style.setProperty(name, font.getPropertyValue(name));
+      }
+      if (font.textAlign === "center") {
+        head.style.textAlign = "center";
+        section.classList.add("cu-home--center");
+      }
+    };
+    const homePosition = ["beforebegin", "afterbegin", "beforeend", "afterend"].includes(cfg.homePosition) ? cfg.homePosition : "afterend";
+    const homeStrip = async () => {
+      if (window.__crossupHome) return;
+      window.__crossupHome = true;
+      // Dónde va: después de la primera sección con productos (home_anchor y home_position) o, con
+      // surface: 'home', donde está el snippet.
+      const host = homeHere
+        ? null
+        : await waitFor(() => {
+            try {
+              return document.querySelector(cfg.homeAnchor || "main .shopify-section:has(.product-card)");
+            } catch {
+              return null;
+            }
+          }, 6000);
+      const main = document.querySelector("main") || document.body;
+      await soon(host || (homeHere ? root.parentElement : main));
+      const answer = await homeBundles();
+      const bundles = Array.isArray(answer?.bundles) ? answer.bundles : [];
+      if (bundles.length === 0) return;
+      const cartItems = await canonicalCart();
+      // Cada combo es una decisión. Los que no se pueden armar (sin stock, o todo ya en el carrito)
+      // no van.
+      const combos = bundles
+        .map((decision) => ({ decision, members: Array.isArray(decision?.results) ? comboMembers(decision, state.cart, cartItems) : [] }))
+        .filter((combo) => combo.members.length > 0);
+      if (combos.length === 0) return;
+      // En carrusel, todos en una tira; si no, el primero. Con uno solo no hay tira.
+      const carousel = answer.display === "carousel" && combos.length > 1;
+      const shown = carousel ? combos : combos.slice(0, 1);
+      const header = answer.header && typeof answer.header === "object" ? answer.header : {};
+      const title = String(header.title ?? "").trim() || cfg.homeTitle || "Combos para vos";
+      const subtitle = header.show_subtitle === false ? "" : String(header.subtitle ?? "").trim() || cfg.homeSubtitle || "";
+      const section = h("section", {
+        class: `cu-ui cu-home cu-home--${carousel ? "carousel" : "simple"}${homeHere ? " cu-home--here" : ""}`,
+        "data-crossup-moment": "home",
+        "aria-label": title,
+      });
+      const heading = h("h2", { class: "cu-home__title" }, title, cfg.badge ? [" ", h("small", { class: "crossup-recs__badge", text: cfg.badge })] : null);
+      const head = h("div", { class: "cu-home__head" }, heading, subtitle ? h("p", { class: "cu-home__subtitle", text: subtitle }) : null);
+      // Si un combo entra entero al carrito por otro lado, sale. Sin combos, sale la sección.
+      const drop = (slot) =>
+        fadeOut(slot, () => {
+          slot.remove();
+          if (!section.querySelector("[data-crossup-combo]")) section.remove();
+        });
+      const boxes = shown.map(({ decision, members }) => {
+        const view = comboView({ decision, members });
+        const node = h(
+          "div",
+          {
+            class: `cu-list cu-combo__box cu-combo cu-combo--home${members.length <= 4 ? " cu-combo--cards" : ""}`,
+            "data-crossup-combo": "",
+            "data-crossup-decision": decision.decision_id,
+          },
+          h("div", { class: "cu-home__members" }, view.node),
+          h("div", { class: "cu-combo__foot" }, view.summary, view.button, view.notes),
+        );
+        view.onAccepted = (lines) => afterAdd(section, { combo: true, lines });
+        return { decision, view, node };
+      });
+      if (carousel) {
+        const strip = h("ul", { class: "cu-track", role: "list" });
+        const pager = h("p", { class: "cu-pager", "aria-live": "polite" });
+        for (const box of boxes) strip.append(h("li", { class: "cu-home__slide" }, box.node));
+        section.append(head, rail(strip, pager), pager);
+      } else {
+        section.append(head, boxes[0].node);
+      }
+      dress(section, host || main);
+      frame(section, head, heading, host);
+      if (host) host.insertAdjacentElement(homePosition, section);
+      else if (homeHere) root.after(section);
+      else main.append(section);
+      boxes.forEach(({ decision, view, node }, index) => {
+        view.onComplete = () => drop(carousel ? node.parentElement : node);
+        clicksOf(node, decision, signals, view.byItem);
+        // Una impresión por combo, cuando se ve; en la tira, con su lugar.
+        seenOnce(node, () => {
+          if (node.isConnected) signals?.impression(decision, { position: index + 1 });
+        });
+        listeners.add(() => view.syncCart());
+      });
+    };
+    if ((moments.has("home") && cfg.template === "index") || homeHere) homeStrip().catch(() => {});
+
     // ── pdp: en la caja de compra de la ficha, la lista o, si es un combo, el combo. ──
     const pdpPosition = ["beforebegin", "afterbegin", "beforeend", "afterend"].includes(cfg.pdpPosition) ? cfg.pdpPosition : "beforeend";
     const pdpCombo = async ({ decision, combo }) => {
@@ -1781,7 +1963,7 @@
   };
 
   if (root && cfg.key && cfg.connection) {
-    if (moments.size > 0) startMoments();
+    if (moments.size > 0 || homeHere) startMoments();
     else startSurface();
   }
 </script>
