@@ -194,23 +194,39 @@ En `theme.liquid`, antes de `</body>`:
 
 ### Combos
 
-Si la ficha o el popup reciben un combo de CrossUp (los que la tienda arma en el
-panel), el snippet dibuja el combo en vez de la lista, en el mismo lugar:
+Los combos se ven como en Tiendanube: una imagen de vista previa y, al tocarla,
+un popup con los productos. Si la ficha o el popup reciben un combo de CrossUp
+(los que la tienda arma en el panel), el snippet lo dibuja en vez de la lista:
 
-- **Ficha:** los productos del combo unidos por un «+», cada uno con su casilla y
-  su variante. El de la página va primero («Este producto»), con la variante que
-  está elegida en el formulario del tema.
-- **Al agregar:** el popup muestra el combo con lo que acaba de sumar marcado
-  «Ya en tu carrito», el total y «No, gracias».
-- **El botón** agrega todo lo tildado en un solo pedido al carrito. Lo que ya está
-  en el carrito no se vuelve a agregar, y con menos de dos productos no hay combo.
-- **El descuento del combo no se muestra.** La API de recomendaciones no lo trae y
-  Shopify no lo aplicaría solo: el total es lo que se suma al carrito, con el
-  precio de cada producto.
-- **Señales:** una impresión por combo, un `add_to_cart` por producto (todos en el
-  mismo envío) y `dismiss` si cierra el popup sin tomarlo. En la ficha, cerrar o
-  irse no manda nada.
-- **Textos:** `combo_title`, `combo_popup_title`, `combo_button` y `combo_close`.
+- **La imagen:** la que la tienda generó con IA o subió en el panel de CrossUp,
+  en el recorte de cada lugar: 4:5 en la tarjeta de la home y en el popup, 16:9
+  en el popup en el celular, 2:1 en la ficha y 3:2 en la ficha en el celular. Si
+  el combo no tiene imagen, o no carga, van las fotos de sus productos. Un GIF
+  se muestra salvo que el comprador haya pedido menos movimiento.
+- **Ficha:** una tarjeta en la caja de compra con la imagen, las fotos de los
+  productos, «Combo sugerido · N productos», el título del combo y el total.
+- **Al agregar:** si CrossUp responde con un combo, el popup del combo se abre
+  solo, con lo que acaba de sumar arriba y marcado «En tu carrito». El carrito
+  lateral del tema espera y se abre al cerrarlo.
+- **El popup:** la imagen a la izquierda (arriba en el celular), el título y la
+  bajada del combo, y cada producto con su foto, su precio, un botón para sacarlo
+  o volver a sumarlo y, si tiene variantes, «Elegí opciones» con sus atributos
+  («Tamaños: 20cm, 24cm»). El de la ficha va primero, con la variante elegida en
+  el formulario del tema. Mientras falte elegir una variante, el botón dice
+  «Elegí las variantes», y con menos de dos productos no hay combo.
+- **El botón** agrega todo lo elegido en un solo pedido al carrito. Lo que ya
+  está en el carrito no se vuelve a agregar.
+- **El descuento del combo no se muestra.** La API no lo trae y Shopify no lo
+  aplicaría solo: el total es lo que se suma al carrito, con el precio de cada
+  producto.
+- **Señales:** una impresión por combo, un `add_to_cart` por producto (todos en
+  el mismo envío) y `dismiss` con «No, gracias». El popup que se abre solo al
+  agregar también manda `dismiss` si lo cierran sin tomarlo; en la ficha y en la
+  home, cerrarlo no manda nada.
+- **Textos:** el título, la bajada y el botón que la tienda escribió en el panel
+  tienen prioridad. Si no vienen, `combo_title`, `combo_popup_title` y
+  `combo_button`. También `combo_label` («Combo sugerido») y `combo_close`
+  («No, gracias»).
 
 ### Combos de la home
 
@@ -226,11 +242,16 @@ arma para la tienda, en una sección propia:
   `home_position`, por defecto `afterend`). Para un lugar exacto, un bloque
   **Liquid personalizado** en la home con `surface: 'home'` la deja donde está
   el bloque.
-- **Uno o varios:** si CrossUp los pide en carrusel, van todos en una tira que
-  se desliza; si no, va el primero. Cada combo tiene el mismo armado que en la
-  ficha: casillas, variantes, el total y un botón que lo agrega entero en un
-  solo pedido. Lo que ya está en el carrito queda «Ya en tu carrito», y un
-  combo que entra entero por otro lado sale de la tira.
+- **Las tarjetas:** una por combo, con su imagen 4:5 (o su video, sin sonido, o
+  las fotos de sus productos), un botón con la bolsa, el nombre y cuántos
+  artículos trae. Si CrossUp los pide en carrusel, van en una tira que se
+  desliza (en el celular, dos y un poco de la siguiente); si no, va el primero.
+  Cada tarjeta abre el popup del combo.
+- **El carrito:** en el popup, lo que ya está en el carrito queda «En tu
+  carrito». Un combo que entra entero, por el popup o por otro lado, sale de la
+  tira.
+- **«No, gracias»** saca ese combo de la tira por el resto de la visita. Si el
+  comprador no aceptó las cookies, no se guarda nada y vuelve al recargar.
 - **El título y el subtítulo** vienen de CrossUp, como los configura la tienda.
   Si no vienen, `home_title` (por defecto, «Combos para vos») y `home_subtitle`.
 - **El diseño:** los bordes y la letra del título se copian de la sección de al
@@ -238,8 +259,9 @@ arma para la tienda, en una sección propia:
 - **Cuándo se piden:** cuando el lugar está por verse, así una visita que no
   baja no gasta un pedido. Si la tienda no tiene combos para la home, no se
   dibuja nada.
-- **Señales:** una impresión por combo cuando se ve (en la tira, con su lugar),
-  los clicks y un `add_to_cart` por producto, con la decisión de ese combo.
+- **Señales:** una impresión por tarjeta cuando se ve (con su lugar en la tira),
+  un click al abrir un producto del popup, un `add_to_cart` por producto y
+  `dismiss` con «No, gracias», siempre con la decisión de ese combo.
 - **El SDK:** con `@crossup/storefront` 0.3 el pedido sale por `getBundles`.
   Con la 0.2, que es la que carga hoy el snippet, se arma igual, sin el
   contexto del navegador, que es opcional.
