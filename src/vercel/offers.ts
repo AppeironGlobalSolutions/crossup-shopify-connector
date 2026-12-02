@@ -84,8 +84,11 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       { method: req.method ?? "GET", headers: headersOf(req), rawBody },
       { admin: await admin(), secret, connectionId, mode },
     );
+    // En el 200 de un `offer_discount.code`, `code` es el código de descuento
+    // del comprador: no va al log. Sólo se loguea el código de un error.
+    const outcome = result.status >= 400 ? String(result.body.code ?? "error") : "ok";
     console.log(
-      `descuentos ${delivery}: ${result.status} ${result.body.code ?? "ok"} en ${Date.now() - started} ms`,
+      `descuentos ${delivery}: ${result.status} ${outcome} en ${Date.now() - started} ms`,
     );
     respond(res, result.status, result.body);
   } catch (error) {
