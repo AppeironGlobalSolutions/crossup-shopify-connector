@@ -11,6 +11,8 @@
  * - `api/webhooks/shopify`, sin cron: los avisos de Shopify, si los prendés.
  *   Va sin los helpers de Vercel: la firma se calcula sobre el cuerpo crudo y
  *   nadie tiene que leerlo antes.
+ * - `api/crossup/offers`, sin cron: los avisos de descuento de CrossUp, si los
+ *   prendés. También sin helpers, por la misma razón.
  *
  * Cada función va en un solo archivo, empaquetado con `Bun.build`: el código
  * usa imports sin extensión (moduleResolution «Bundler») y Node no los
@@ -55,6 +57,13 @@ const FUNCTIONS: VercelFunction[] = [
     entry: "src/vercel/webhook.ts",
     helpers: false,
     maxDuration: 60,
+  },
+  // Los avisos de descuento de CrossUp: la firma va sobre el cuerpo crudo.
+  {
+    route: "api/crossup/offers",
+    entry: "src/vercel/offers.ts",
+    helpers: false,
+    maxDuration: 30,
   },
 ];
 

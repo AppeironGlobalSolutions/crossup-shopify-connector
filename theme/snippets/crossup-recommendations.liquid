@@ -28,8 +28,8 @@
   popup del combo: la imagen, cada producto con su casilla y sus atributos, lo que ya está en el
   carrito marcado, el total y un botón que agrega todo junto. Al agregar al carrito, si CrossUp
   responde con un combo, el popup se abre solo. El producto de la ficha va con la variante elegida
-  en el formulario del tema. El descuento del combo no se muestra: la API no lo trae y Shopify no
-  lo aplicaría solo.
+  en el formulario del tema. El descuento del combo o de una sugerencia se muestra sólo cuando la
+  API lo trae, que es cuando ya está creado en Shopify (descuentos de las ofertas, README §8).
   Textos: combo_label, combo_title, combo_popup_title, combo_button y combo_close. El título, la
   bajada y el botón que la tienda escribió en el panel tienen prioridad.
   Combos de la home (home): en la página de inicio, los combos que CrossUp arma para la tienda, en
@@ -226,6 +226,8 @@
 
   .cu-price { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; font-weight: 600; }
   .cu-price s { font-weight: 400; font-size: 0.86em; color: var(--cu-muted); }
+  .cu-total__before { font-weight: 400; font-size: 0.86em; color: var(--cu-muted); }
+  .cu-trigger__off { font-weight: 600; }
 
   .cu-chips { display: flex; flex-wrap: wrap; gap: 6px; }
   .cu-chip { display: inline-flex; align-items: center; justify-content: center; min-height: 32px; padding: 0 10px; border: 1px solid var(--cu-border); border-radius: var(--cu-btn-radius); background: transparent; color: var(--cu-fg); font-size: 13px; cursor: pointer; }
@@ -724,6 +726,8 @@
       const notInCart = excluder(state.cart, cartItems, contextItemId);
       // `combo` es null si no es un combo, y una lista (vacía si no se puede armar) si lo es.
       const combo = isCombo(decision) ? comboMembers(decision, state.cart, cartItems, contextItemId) : null;
+      const inCart = state.cart.items.map((line) => line.product_id);
+      for (const result of decision.results) result.offer_percentage = itemPercent(decision, result, inCart);
       return { decision, combo, results: decision.results.filter((result) => result.product && pickVariant(result) && notInCart(result)) };
     };
     return { consent, state, crossup, signals, resolveItem, canonicalCart, decide };
@@ -779,10 +783,38 @@
     const now = Number(variant.promotional_price?.amount);
     return before > 0 && now > 0 && now < before ? Math.round((1 - now / before) * 100) : 0;
   };
-  const priceNode = (variant) => {
-    const node = h("span", { class: "cu-price" }, h("span", { text: money(variant.promotional_price ?? variant.price) }));
+  // El descuento de la oferta (ADR 0030 de SalesPilot): la API lo trae sólo si la tienda lo aplica de
+  // verdad, como descuento automático de Shopify. `pct` es el % de la oferta sobre este producto.
+  const offered = (price, pct) =>
+    pct > 0 && Number(price?.amount) > 0 ? { amount: (Number(price.amount) * (1 - pct / 100)).toFixed(2), currency: price.currency } : null;
+  const priceNode = (variant, pct = 0) => {
+    const base = variant.promotional_price ?? variant.price;
+    const now = offered(base, pct);
+    if (now) return h("span", { class: "cu-price cu-price--offer" }, h("span", { text: money(now) }), h("s", { text: money(variant.price ?? base) }));
+    const node = h("span", { class: "cu-price" }, h("span", { text: money(base) }));
     if (discount(variant) > 0) node.append(h("s", { text: money(variant.price) }));
     return node;
+  };
+  const offerOf = (decision) => (decision?.discount && typeof decision.discount === "object" ? decision.discount : null);
+  // El % de un combo para `count` productos del combo en el carrito: el mejor tramo que alcanza.
+  const comboPercent = (decision, count) => {
+    const offer = offerOf(decision);
+    if (offer?.type !== "bundle" || !Array.isArray(offer.tiers)) return 0;
+    return offer.tiers
+      .filter((tier) => Number(tier.min_quantity) <= count)
+      .reduce((best, tier) => Math.max(best, Number(tier.percentage) || 0), 0);
+  };
+  // El % de un recomendado de una sugerencia con descuento: sólo si lo que la dispara es el producto de la
+  // ficha o ya está en el carrito, que es cuando Shopify lo aplica.
+  const itemPercent = (decision, result, cartProductIds) => {
+    const offer = offerOf(decision);
+    if (offer?.type !== "buy_x_get_y") return 0;
+    const external = String(result?.product?.item?.external_id ?? "");
+    if (!external || !(offer.get_product_ids ?? []).map(String).includes(external)) return 0;
+    const buy = (offer.buy_product_ids ?? []).map(String);
+    const shooter = String(decision?.context?.shooter?.product?.item?.external_id ?? "");
+    const triggered = (shooter !== "" && buy.includes(shooter)) || cartProductIds.some((id) => buy.includes(String(id)));
+    return triggered ? Number(offer.percentage) || 0 : 0;
   };
   const fadeOut = (node, done) => {
     node.classList.add("cu-out");
@@ -907,15 +939,16 @@
     const item = result.product.item;
     const url = productUrl(item);
     const first = pickVariant(result);
-    let price = priceNode(first);
+    const pct = Number(result.offer_percentage) || 0;
+    let price = priceNode(first, pct);
     const picker = compact ? { node: null, get: () => first, disable: () => {} } : variantPicker(result, (variant) => {
-      const next = priceNode(variant);
+      const next = priceNode(variant, pct);
       price.replaceWith(next);
       price = next;
     });
     const quantity = compact ? null : stepper();
     const button = h("button", { type: "button", class: `cu-btn cu-btn--block${compact ? "" : " cu-btn--outline"}`, text: buttonText });
-    const off = discount(first);
+    const off = Math.max(discount(first), Math.round(pct));
     const node = h(
       "article",
       { class: "cu-card", "data-crossup-item": result.item_id },
@@ -949,7 +982,8 @@
     const url = productUrl(item);
     const options = purchasable(result);
     let variant = pickVariant(result);
-    let price = priceNode(variant);
+    const pct = Number(result.offer_percentage) || 0;
+    let price = priceNode(variant, pct);
     const name = text(item.title);
     const add = h("button", { type: "button", class: "cu-btn cu-row__add", "aria-label": `Agregar ${name} al carrito`, html: ICONS.plus });
     const node = h(
@@ -974,7 +1008,7 @@
       }
       const picker = variantPicker(result, (next) => {
         variant = next;
-        const nextPrice = priceNode(next);
+        const nextPrice = priceNode(next, pct);
         price.replaceWith(nextPrice);
         price = nextPrice;
       });
@@ -1083,12 +1117,25 @@
     const itemsLabel = (count) => (count === 1 ? "1 artículo" : `${count} artículos`);
     const productsLabel = (count) => (count === 1 ? "1 producto" : `${count} productos`);
     const priceOf = (variant) => variant?.promotional_price ?? variant?.price;
-    // El total de lo que se suma, con el precio de cada producto: la API no trae el descuento del combo
-    // y Shopify no lo aplicaría, así que acá no se promete ahorro.
-    const totalOf = (variants) => {
+    // El total de lo que se suma, con el precio de cada producto. Con `pct` (el tramo del combo que la
+    // tienda aplica de verdad, ADR 0030) sale con el descuento; sin descuento en la decisión no se promete
+    // ahorro.
+    const sumOf = (variants) => {
       const prices = variants.map(priceOf).filter((price) => price?.amount && price?.currency);
-      if (prices.length === 0) return "";
-      return money({ amount: prices.reduce((sum, price) => sum + Number(price.amount), 0).toFixed(2), currency: prices[0].currency });
+      if (prices.length === 0) return null;
+      return { amount: prices.reduce((sum, price) => sum + Number(price.amount), 0).toFixed(2), currency: prices[0].currency };
+    };
+    const totalOf = (variants, pct = 0) => {
+      const sum = sumOf(variants);
+      if (!sum) return "";
+      return money(offered(sum, pct) ?? sum);
+    };
+    // El total como nodos: con descuento, el precio nuevo y el de antes tachado.
+    const totalNodes = (variants, pct = 0) => {
+      const sum = sumOf(variants);
+      if (!sum) return [];
+      const now = offered(sum, pct);
+      return now ? [money(now), " ", h("s", { class: "cu-total__before", text: money(sum) })] : [money(sum)];
     };
     // Lo que se sumaría si se acepta tal cual: lo que no está en el carrito, con su variante.
     const defaultVariants = (members, scope) =>
@@ -1307,7 +1354,7 @@
         const missing = entries.some((entry) => entry.member.role !== "cart" && entry.selected && !entry.variant);
         const inCart = entries.filter((entry) => entry.member.role === "cart").length;
         const enough = picked.length >= 1 && picked.length + inCart >= 2;
-        total.textContent = totalOf(picked.map((entry) => entry.variant));
+        total.replaceChildren(...totalNodes(picked.map((entry) => entry.variant), comboPercent(decision, picked.length + inCart)));
         count.textContent = productsLabel(picked.length);
         if (accepted) return;
         cta.disabled = busy || missing || !enough;
@@ -1878,7 +1925,8 @@
       const button = h("button", { type: "button", class: "cu-trigger", "aria-haspopup": "dialog", "aria-label": `Ver el combo: ${title}` });
       // La tarjeta: la imagen del combo, sus productos, «Combo sugerido · N productos» y el total.
       const paint = (members) => {
-        const total = totalOf(defaultVariants(members, host));
+        const comboPct = comboPercent(decision, members.length);
+        const total = totalOf(defaultVariants(members, host), comboPct);
         button.replaceChildren(
           h("span", { class: "cu-trigger__hero" }, comboMedia({ decision, members, ratio: "2:1", mobileRatio: "3:2" })),
           h("span", { class: "cu-trigger__row" },
@@ -1889,7 +1937,7 @@
             h("span", { class: "cu-trigger__text" },
               h("span", { class: "cu-kicker", text: `${cfg.comboLabel || "Combo sugerido"} · ${productsLabel(members.length)}` }),
               h("span", { class: "cu-trigger__title" }, title, cfg.badge ? [" ", h("small", { class: "crossup-recs__badge", text: cfg.badge })] : null),
-              total ? h("span", { class: "cu-trigger__total", text: `Total ${total}` }) : null),
+              total ? h("span", { class: "cu-trigger__total" }, `Total ${total}`, comboPct > 0 ? h("span", { class: "cu-trigger__off", text: ` · ${Math.round(comboPct)}% off` }) : null) : null),
             h("span", { class: "cu-trigger__go", "aria-hidden": "true", html: ICONS.next })));
       };
       paint(comboMembers(decision, state.cart, await canonicalCart(), contextItemId));

@@ -1,0 +1,53 @@
+import { crossupConfig, offersConfig } from "../config";
+import { listWantedDiscounts, registerOfferEndpoint } from "../offers/crossup";
+import { describeSummary, reconcileOfferDiscounts } from "../offers/reconcile";
+import { taggedDiscounts } from "../offers/shopify";
+import type { Deps } from "./deps";
+
+export interface OffersFlags {
+  /** Registra la URL en CrossUp y corre la red. Sin esto, sólo muestra el estado. */
+  apply: boolean;
+}
+
+/**
+ * Los descuentos de las ofertas (ADR 0030 de SalesPilot). En seco muestra qué
+ * pide CrossUp y qué descuentos de CrossUp hay en Shopify; con `--apply`
+ * registra a dónde te avisa CrossUp y deja Shopify como tiene que estar, igual
+ * que la corrida de cada hora.
+ */
+export async function offers(deps: Deps, flags: OffersFlags): Promise<void> {
+  const config = offersConfig();
+  if (!config.enabled || !config.secret) {
+    throw new Error(
+      "Los descuentos están apagados: definí CROSSUP_OFFERS_SECRET (openssl rand -hex 32).",
+    );
+  }
+  const crossup = crossupConfig();
+  if (!flags.apply) {
+    const wanted = await listWantedDiscounts(crossup);
+    const tagged = await taggedDiscounts(deps.admin);
+    const byState = wanted.reduce<Record<string, number>>((counts, item) => {
+      counts[item.state] = (counts[item.state] ?? 0) + 1;
+      return counts;
+    }, {});
+    deps.log(`URL de los avisos: ${config.url ?? "(falta CROSSUP_OFFERS_URL)"}`);
+    deps.log(
+      `CrossUp pide: ${wanted.length} (${
+        Object.entries(byState)
+          .map(([state, n]) => `${state} ${n}`)
+          .join(" · ") || "ninguno"
+      })`,
+    );
+    deps.log(`En Shopify, con la etiqueta crossup: ${tagged.length}`);
+    deps.log("Con --apply se registra la URL y se corre la red.");
+    return;
+  }
+  if (!config.url) {
+    throw new Error(
+      "Falta la URL de los avisos: CROSSUP_OFFERS_URL=https://<tu-proyecto>.vercel.app/api/crossup/offers",
+    );
+  }
+  await registerOfferEndpoint(crossup, { url: config.url, secret: config.secret });
+  deps.log(`Registrado: CrossUp avisa a ${config.url}`);
+  deps.log(describeSummary(await reconcileOfferDiscounts({ admin: deps.admin, crossup })));
+}

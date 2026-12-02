@@ -107,3 +107,42 @@ export function crossupConfig(env: Env = process.env): CrossupConfig {
   }
   return { baseUrl, connectionId, token };
 }
+
+/** La ruta del receptor de los avisos de descuento en el deploy de Vercel. */
+export const OFFERS_PATH = "/api/crossup/offers";
+
+export interface OffersConfig {
+  /** Con `CROSSUP_OFFERS_SECRET` cargado: el conector aplica los descuentos de CrossUp. */
+  enabled: boolean;
+  /** Con qué te firma CrossUp cada aviso. Secreto: nunca se imprime. */
+  secret?: string;
+  /** A dónde te avisa CrossUp. */
+  url?: string;
+}
+
+/**
+ * Los descuentos de las ofertas son opcionales (ADR 0030 de SalesPilot). Se
+ * prenden con `CROSSUP_OFFERS_SECRET`: entre 32 y 256 caracteres que elegís vos
+ * (`openssl rand -hex 32`). La URL sale de `CROSSUP_OFFERS_URL` o, en Vercel,
+ * del dominio de producción del proyecto. Tiene que ser https.
+ */
+export function offersConfig(env: Env = process.env): OffersConfig {
+  const secret = env.CROSSUP_OFFERS_SECRET?.trim() ?? "";
+  if (!secret) return { enabled: false };
+  if (secret.length < 32 || secret.length > 256) {
+    throw new Error("CROSSUP_OFFERS_SECRET tiene que tener entre 32 y 256 caracteres.");
+  }
+  const explicit = env.CROSSUP_OFFERS_URL?.trim();
+  const host = env.VERCEL_PROJECT_PRODUCTION_URL?.trim()
+    .replace(/^https?:\/\//, "")
+    .replace(/\/+$/, "");
+  const url = explicit || (host ? `https://${host}${OFFERS_PATH}` : undefined);
+  if (
+    url &&
+    !/^https:\/\/[^\s/]+\/\S*$/.test(url) &&
+    !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/\S*$/.test(url)
+  ) {
+    throw new Error("CROSSUP_OFFERS_URL tiene que ser una URL https://… completa.");
+  }
+  return url ? { enabled: true, secret, url } : { enabled: true, secret };
+}

@@ -21,6 +21,7 @@
     "orders": "bun run src/cli.ts orders",
     "changes": "bun run src/cli.ts changes",
     "webhooks": "bun run src/cli.ts webhooks",
+    "offers": "bun run src/cli.ts offers",
     "build:vercel": "bun run scripts/build-vercel.ts"
   },
   "dependencies": {
