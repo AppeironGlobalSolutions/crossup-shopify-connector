@@ -730,7 +730,78 @@
       for (const result of decision.results) result.offer_percentage = itemPercent(decision, result, inCart);
       return { decision, combo, results: decision.results.filter((result) => result.product && pickVariant(result) && notInCart(result)) };
     };
-    return { consent, state, crossup, signals, resolveItem, canonicalCart, decide };
+    // El descuento de la oferta en modo `code` (ADR 0031 de SalesPilot): lo recibe sólo quien la toma.
+    // Después de agregar se pide un código de un solo uso para este carrito y se suma a los que ya
+    // tenga. Si algo falla, lo agregado queda igual, sin descuento. Devuelve si quedó aplicado.
+    const redeemed = new Set();
+    const applyDiscountCode = async (code) => {
+      const current = await readCart();
+      const codes = (current.raw?.discount_codes ?? []).map((entry) => String(entry?.code ?? "")).filter(Boolean);
+      if (codes.some((existing) => existing.toUpperCase() === code.toUpperCase())) return true;
+      // `/cart/update.js` con `discount` deja la lista que recibe: van los de antes y el nuevo.
+      const sections = themeSections();
+      const body = { discount: [...codes, code].join(",") };
+      if (sections.length > 0) {
+        body.sections = sections.join(",");
+        body.sections_url = window.location.pathname;
+      }
+      ownAddUntil = Date.now() + 4000;
+      const response = await fetch(`${cfg.root}cart/update.js`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify(body),
+      });
+      const parsed = await response.json().catch(() => ({}));
+      if (!response.ok || parsed?.status || !Array.isArray(parsed?.items)) return false;
+      state.cart = fromRaw(parsed);
+      publishCart(parsed, parsed.sections);
+      const applied = (parsed.discount_codes ?? []).find((entry) => String(entry?.code ?? "").toUpperCase() === code.toUpperCase());
+      return applied?.applicable !== false;
+    };
+    const takeOffer = async (decision, { quantity, result } = {}) => {
+      const offer = offerOf(decision);
+      if (offer?.mode !== "code" || !decision?.decision_id || !cfg.key || !cfg.connection) return false;
+      if (offer.type === "buy_x_get_y") {
+        if (itemPercent(decision, result, state.cart.items.map((line) => line.product_id)) <= 0) return false;
+      } else if (offer.type !== "bundle") return false;
+      if (!state.cart.token) state.cart = await readCart();
+      const cartId = state.cart.token;
+      if (!cartId) return false;
+      const once = `${decision.decision_id}:${cartId}`;
+      if (redeemed.has(once)) return false;
+      redeemed.add(once);
+      const controller = typeof AbortController === "function" ? new AbortController() : null;
+      const timer = controller ? setTimeout(() => controller.abort(), 8000) : 0;
+      try {
+        const base = String(cfg.baseUrl || "https://api.crossup.ai/salespilot").replace(/\/+$/, "");
+        const response = await fetch(`${base}/v1/offers/redeem`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "application/json", Authorization: `Bearer ${cfg.key}` },
+          body: JSON.stringify({
+            connection_id: cfg.connection,
+            decision_id: decision.decision_id,
+            cart_id: cartId,
+            ...(Number(quantity) > 0 ? { quantity: Number(quantity) } : {}),
+          }),
+          ...(controller ? { signal: controller.signal } : {}),
+        });
+        const parsed = response.ok ? await response.json().catch(() => null) : null;
+        const code = typeof parsed?.code === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(parsed.code) ? parsed.code : "";
+        // Sin código no hay descuento para este carrito; otro agregado puede volver a pedirlo.
+        if (!code) {
+          redeemed.delete(once);
+          return false;
+        }
+        return await applyDiscountCode(code);
+      } catch {
+        redeemed.delete(once);
+        return false;
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+    return { consent, state, crossup, signals, resolveItem, canonicalCart, decide, takeOffer };
   };
 
   // ───────────────────────── Los momentos ─────────────────────────
@@ -783,8 +854,9 @@
     const now = Number(variant.promotional_price?.amount);
     return before > 0 && now > 0 && now < before ? Math.round((1 - now / before) * 100) : 0;
   };
-  // El descuento de la oferta (ADR 0030 de SalesPilot): la API lo trae sólo si la tienda lo aplica de
-  // verdad, como descuento automático de Shopify. `pct` es el % de la oferta sobre este producto.
+  // El descuento de la oferta (ADRs 0030 y 0031 de SalesPilot): la API lo trae sólo si la tienda lo
+  // aplica de verdad, como descuento automático o, en modo `code`, como un código de un solo uso que
+  // se le aplica a quien toma la oferta (`takeOffer`). `pct` es el % de la oferta sobre este producto.
   const offered = (price, pct) =>
     pct > 0 && Number(price?.amount) > 0 ? { amount: (Number(price.amount) * (1 - pct / 100)).toFixed(2), currency: price.currency } : null;
   const priceNode = (variant, pct = 0) => {
@@ -1069,7 +1141,7 @@
     const once = homeHere ? "__crossupHomeHere" : "__crossupMoments";
     if (window[once]) return;
     window[once] = true;
-    const { consent, state, crossup, signals, resolveItem, canonicalCart, decide } = await boot();
+    const { consent, state, crossup, signals, resolveItem, canonicalCart, decide, takeOffer } = await boot();
     const placement = (name) => `${cfg.placement || "shopify"}-${name}`;
 
     // Quién escucha los cambios del carrito: cada momento saca lo que ya está adentro.
@@ -1387,13 +1459,18 @@
           signals?.addToCart(decision, result, { variantId: entry.variant.variant_id, position: result.position, quantity: 1 });
         }
         crossup.flush();
+        // En modo `code`, el descuento del combo es un código para este carrito: se cierra cuando quedó.
+        const offer = takeOffer(decision, { quantity: picked.length + entries.filter((entry) => entry.member.role === "cart").length });
         refresh();
         cta.disabled = true;
         cta.className = "cu-btn cu-btn--block cu-btn--done cu-cmodal__cta";
         cta.replaceChildren(icon("check"), document.createTextNode(" Combo agregado"));
         skip.hidden = true;
         note.textContent = `Sumaste ${productsLabel(picked.length)} a tu carrito.`;
-        setTimeout(() => shut("accepted", picked.length), 1200);
+        offer.then((applied) => {
+          if (applied) note.textContent = `Sumaste ${productsLabel(picked.length)} a tu carrito, con el descuento del combo.`;
+        });
+        setTimeout(() => offer.finally(() => shut("accepted", picked.length)), 1200);
       });
 
       const close = h("button", { type: "button", class: "cu-modal__close cu-cmodal__close", "aria-label": "Cerrar", html: ICONS.close });
@@ -1520,6 +1597,7 @@
               await added(parsed);
               signals?.addToCart(decision, result, { variantId: variant.variant_id, position: result.position, quantity });
               crossup.flush();
+              takeOffer(decision, { result, quantity });
               count += 1;
               button.className = "cu-btn cu-btn--block cu-btn--done";
               button.replaceChildren(icon("check"), document.createTextNode(" Agregado"));
@@ -1640,6 +1718,7 @@
               state.cart = await readCart();
               signals?.addToCart(decision, result, { variantId: variant.variant_id, position: result.position, quantity });
               crossup.flush();
+              takeOffer(decision, { result, quantity });
               onAdded?.();
               // Ya está en el carrito: sale de la tira. El tema vuelve a dibujar su carrito.
               li.remove();
@@ -2001,6 +2080,8 @@
               await added(parsed);
               signals?.addToCart(decision, result, { variantId: variant.variant_id, position: result.position, quantity });
               await crossup.flush();
+              // Antes de `afterAdd`, que puede llevar a /cart.
+              await takeOffer(decision, { result, quantity });
               fadeOut(node, () => {
                 node.remove();
                 relayout();
@@ -2039,7 +2120,7 @@
   // ───────────────────────── Un solo momento, donde está el snippet ─────────────────────────
 
   const startSurface = async () => {
-    const { state, crossup, signals, resolveItem, canonicalCart, consent } = await boot();
+    const { state, crossup, signals, resolveItem, canonicalCart, consent, takeOffer } = await boot();
     const track = signals;
     const onProduct = cfg.surface === "pdp";
     let contextItemId;
@@ -2178,6 +2259,7 @@
           const variant = result.product.variants.find((value) => value.external_id === String(line.variant_id)) ?? pickVariant(result);
           track?.addToCart(decision, result, { variantId: variant.variant_id, position: result.position, quantity: Number(line.quantity) || 1 });
           slides.delete(result.item_id);
+          takeOffer(decision, { result, quantity: Number(line.quantity) || 1 });
         }
         await crossup.flush();
         if (slides.size > 0) show([...slides.values()].map((entry) => entry.slide));
@@ -2238,6 +2320,7 @@
           state.cart = await readCart();
           track?.addToCart(decision, result, { ...signal, quantity: 1 });
           await crossup.flush();
+          await takeOffer(decision, { result, quantity: 1 });
           // Ya está en el carrito: sale de las recomendaciones.
           card.remove();
           if (list.children.length === 0) root.hidden = true;
