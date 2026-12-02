@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { crossupConfig, offersConfig } from "../config";
+import { crossupConfig, type OffersMode, offersConfig } from "../config";
 import { buildDeps } from "../deps-factory";
 import { MAX_OFFER_BODY_BYTES } from "../offers/protocol";
 import { handleOfferRequest } from "../offers/receive";
@@ -9,8 +9,9 @@ import type { ShopifyAdmin } from "../shopify/admin";
  * El receptor de los avisos de descuento de CrossUp: `POST /api/crossup/offers`.
  *
  * CrossUp espera la respuesta (hasta 8 segundos) para decirle al panel si el
- * descuento quedó aplicado, así que acá se trabaja y después se contesta, al
- * revés que con los webhooks de Shopify.
+ * descuento quedó aplicado, o para darle el código al comprador que tomó la
+ * oferta, así que acá se trabaja y después se contesta, al revés que con los
+ * webhooks de Shopify.
  */
 
 let cachedAdmin: Promise<ShopifyAdmin> | undefined;
@@ -57,6 +58,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
   const started = Date.now();
   let secret: string;
   let connectionId: string;
+  let mode: OffersMode;
   try {
     const offers = offersConfig();
     if (!offers.enabled || !offers.secret) {
@@ -64,6 +66,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       return;
     }
     secret = offers.secret;
+    mode = offers.mode;
     connectionId = crossupConfig().connectionId;
   } catch (error) {
     console.error(`descuentos: configuración incompleta: ${(error as Error).message}`);
@@ -79,7 +82,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
   try {
     const result = await handleOfferRequest(
       { method: req.method ?? "GET", headers: headersOf(req), rawBody },
-      { admin: await admin(), secret, connectionId },
+      { admin: await admin(), secret, connectionId, mode },
     );
     console.log(
       `descuentos ${delivery}: ${result.status} ${result.body.code ?? "ok"} en ${Date.now() - started} ms`,

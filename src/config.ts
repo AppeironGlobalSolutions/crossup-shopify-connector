@@ -111,9 +111,18 @@ export function crossupConfig(env: Env = process.env): CrossupConfig {
 /** La ruta del receptor de los avisos de descuento en el deploy de Vercel. */
 export const OFFERS_PATH = "/api/crossup/offers";
 
+export type OffersMode = "code" | "automatic";
+
 export interface OffersConfig {
   /** Con `CROSSUP_OFFERS_SECRET` cargado: el conector aplica los descuentos de CrossUp. */
   enabled: boolean;
+  /**
+   * `CROSSUP_OFFERS_MODE` (ADR 0031 de SalesPilot). `code`, por defecto: un
+   * código de un solo uso para el carrito de quien toma la oferta.
+   * `automatic`: un descuento automático que recibe cualquiera que lleve esos
+   * productos.
+   */
+  mode: OffersMode;
   /** Con qué te firma CrossUp cada aviso. Secreto: nunca se imprime. */
   secret?: string;
   /** A dónde te avisa CrossUp. */
@@ -121,16 +130,21 @@ export interface OffersConfig {
 }
 
 /**
- * Los descuentos de las ofertas son opcionales (ADR 0030 de SalesPilot). Se
- * prenden con `CROSSUP_OFFERS_SECRET`: entre 32 y 256 caracteres que elegís vos
- * (`openssl rand -hex 32`). La URL sale de `CROSSUP_OFFERS_URL` o, en Vercel,
- * del dominio de producción del proyecto. Tiene que ser https.
+ * Los descuentos de las ofertas son opcionales (ADRs 0030 y 0031 de
+ * SalesPilot). Se prenden con `CROSSUP_OFFERS_SECRET`: entre 32 y 256
+ * caracteres que elegís vos (`openssl rand -hex 32`). La URL sale de
+ * `CROSSUP_OFFERS_URL` o, en Vercel, del dominio de producción del proyecto.
+ * Tiene que ser https. El modo sale de `CROSSUP_OFFERS_MODE` (`code` si falta).
  */
 export function offersConfig(env: Env = process.env): OffersConfig {
   const secret = env.CROSSUP_OFFERS_SECRET?.trim() ?? "";
-  if (!secret) return { enabled: false };
+  if (!secret) return { enabled: false, mode: "code" };
   if (secret.length < 32 || secret.length > 256) {
     throw new Error("CROSSUP_OFFERS_SECRET tiene que tener entre 32 y 256 caracteres.");
+  }
+  const mode = (env.CROSSUP_OFFERS_MODE?.trim().toLowerCase() || "code") as OffersMode;
+  if (mode !== "code" && mode !== "automatic") {
+    throw new Error("CROSSUP_OFFERS_MODE tiene que ser code o automatic.");
   }
   const explicit = env.CROSSUP_OFFERS_URL?.trim();
   const host = env.VERCEL_PROJECT_PRODUCTION_URL?.trim()
@@ -144,5 +158,5 @@ export function offersConfig(env: Env = process.env): OffersConfig {
   ) {
     throw new Error("CROSSUP_OFFERS_URL tiene que ser una URL https://… completa.");
   }
-  return url ? { enabled: true, secret, url } : { enabled: true, secret };
+  return url ? { enabled: true, mode, secret, url } : { enabled: true, mode, secret };
 }

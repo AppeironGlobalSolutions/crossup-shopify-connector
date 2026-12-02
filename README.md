@@ -219,10 +219,12 @@ un popup con los productos. Si la ficha o el popup reciben un combo de CrossUp
 - **El botón** agrega todo lo elegido en un solo pedido al carrito. Lo que ya
   está en el carrito no se vuelve a agregar.
 - **El descuento del combo se muestra sólo si Shopify lo aplica.** Con los
-  descuentos prendidos (sección 8), la API trae el del combo cuando ya está
-  creado en tu tienda, y el total sale con el tramo que alcanza y el precio de
-  antes tachado. Si no, el total es lo que se suma al carrito, con el precio de
-  cada producto.
+  descuentos prendidos (sección 8), la API trae el del combo cuando la tienda
+  lo aplica, y el total sale con el tramo que alcanza y el precio de antes
+  tachado. En modo `code`, al agregar el combo el snippet pide un código de un
+  solo uso para ese carrito y lo suma a los códigos que ya tenga. Si el canje
+  falla, lo agregado queda igual, sin descuento. Si la API no trae descuento,
+  el total es lo que se suma al carrito, con el precio de cada producto.
 - **Señales:** una impresión por combo, un `add_to_cart` por producto (todos en
   el mismo envío) y `dismiss` con «No, gracias». El popup que se abre solo al
   agregar también manda `dismiss` si lo cierran sin tomarlo; en la ficha y en la
@@ -356,26 +358,41 @@ vuelve a registrar.
 ## 8 · Descuentos de las ofertas (opcional)
 
 En el admin de CrossUp podés darle descuento a una sugerencia manual
-(«llevá B con 10% al comprar A») o a un combo. Con esto prendido, el
-descuento se crea en Shopify **en el momento de guardar**, como un descuento
-automático, y Shopify lo aplica en el carrito y en el checkout.
+(«llevá B con 10% al comprar A») o a un combo. El descuento lo recibe **sólo
+quien toma la oferta**, como en Tiendanube (ADR 0031 de SalesPilot):
 
-1. Guardás la oferta en el admin.
-2. CrossUp le manda al conector un aviso firmado a `/api/crossup/offers` de tu
-   deploy.
-3. El conector crea (o cambia, o saca) el descuento en Shopify y contesta con
-   su id. Si no puede, contesta el motivo y el admin muestra el descuento
-   apagado con ese motivo.
+1. Guardás la oferta en el admin. CrossUp le manda al conector un aviso
+   firmado a `/api/crossup/offers` de tu deploy. El conector revisa que la app
+   tenga `write_discounts` y que los productos existan, y no crea nada. Si
+   algo falta, contesta el motivo y el admin muestra el descuento apagado con
+   ese motivo.
+2. Un comprador toma la oferta: agrega el combo, o el recomendado de la
+   sugerencia. El snippet le pide a CrossUp el descuento para su carrito.
+3. CrossUp le vuelve a avisar al conector (`offer_discount.code`). El conector
+   crea en Shopify un **código de un solo uso** para ese carrito y lo devuelve.
+4. El snippet suma el código al carrito (`/cart/update.js`) y Shopify lo aplica
+   en el carrito y en el checkout. Un carrito armado a mano, sin pasar por la
+   oferta, no tiene descuento.
 
-| En el admin de CrossUp | En Shopify |
+| En el admin de CrossUp | El código en Shopify |
 |---|---|
 | Sugerencia manual con descuento (productos concretos) | «Comprá X y llevate Y»: 1 unidad de un disparador da el % en 1 unidad de un recomendado |
 | Combo con descuento fijo | «Monto en productos»: el % sobre los productos del combo, con un mínimo de unidades igual a la cantidad de productos (2 si se puede armar parcial) |
-| Combo con descuento progresivo | Un «monto en productos» por tramo |
+| Combo con descuento progresivo | «Monto en productos» con el tramo que alcanzó el comprador al tomarlo |
 
-Cada descuento lleva la etiqueta `crossup` y el nombre público de la oferta,
-que Shopify le muestra al comprador. El fin de la vigencia lo pone Shopify
-(`endsAt`).
+El código:
+
+- es `CU-` y ocho letras;
+- se usa una vez y por un solo comprador;
+- vence a las 6 horas, o antes si la oferta termina antes.
+
+Lleva las etiquetas `crossup-code` y `crossup-offer-<tipo>-<id>`. Un carrito
+tiene un código por oferta: si lo vuelve a pedir, CrossUp devuelve el mismo.
+
+**El modo de antes, `automatic`** (`CROSSUP_OFFERS_MODE=automatic`): el
+descuento se crea al guardar como un descuento automático de Shopify, con la
+etiqueta `crossup`. Lo recibe cualquiera que lleve esos productos, haya tomado
+la oferta o no.
 
 **Cómo se prende**
 
@@ -395,18 +412,32 @@ que Shopify le muestra al comprador. El fin de la vigencia lo pone Shopify
 
 **Lo que conviene saber**
 
-- **El descuento lo recibe cualquiera que lleve esos productos**, no sólo quien
-  aceptó la recomendación: es un descuento automático de Shopify.
-- **Shopify permite hasta 25 descuentos automáticos activos**, contando los de
-  otras apps. Un combo progresivo usa uno por tramo. Si no entran, el admin lo
-  dice (`provider_limit`).
+- **El código se ve en el checkout.** Como es de un solo uso y vence en horas,
+  compartirlo sirve para una compra.
+- **Shopify admite hasta 5 códigos por pedido.** El snippet suma el de la
+  oferta a los que el comprador ya tenga.
+- **La clave `spk_` es pública:** alguien técnico puede pedir un código sin
+  pasar por el widget. Lo acotan cuatro cosas:
+  - hace falta una decisión real de tu conexión;
+  - sale un código por carrito y oferta;
+  - el límite de pedidos de la clave;
+  - el vencimiento.
+- **En modo `automatic`:**
+  - el descuento lo recibe cualquiera que lleve esos productos;
+  - Shopify permite hasta 25 automáticos activos, contando los de otras apps,
+    y un combo progresivo usa uno por tramo. Si no entran, el admin lo dice
+    (`provider_limit`).
 - **Shopify cuenta unidades, no productos distintos:** en un combo de 3, tres
   unidades del mismo producto también califican.
 - **En planes que no son Plus, dos descuentos de producto en la misma línea no
   se suman:** gana el mejor para el comprador.
-- **La corrida de cada hora es la red:** repone un descuento que alguien borró
-  a mano en Shopify, termina una baja que no llegó y borra los descuentos con
-  la etiqueta `crossup` que ninguna oferta reclama.
+- **La corrida de cada hora es la red:**
+  - termina una baja que no llegó, con sus códigos;
+  - borra los códigos vencidos;
+  - borra los automáticos con la etiqueta `crossup` que ninguna oferta reclama;
+  - en modo `code` no repone automáticos: uno que la oferta tenía de antes lo
+    pasa a código;
+  - en modo `automatic` repone el que alguien borró a mano en Shopify.
 - **La firma vence a los 5 minutos** y se calcula sobre el cuerpo crudo: el
   receptor no lee nada antes de verificarla.
 
@@ -439,6 +470,7 @@ sin su permiso no sale la señal que la ata.
 | `SHOPIFY_WEBHOOK_URL` | La URL del receptor, si no es la de producción de Vercel | `https://<dominio de producción>/api/webhooks/shopify` |
 | `CROSSUP_OFFERS_SECRET` | Con qué te firma CrossUp los avisos de descuento: prende los descuentos (secreta) | apagado |
 | `CROSSUP_OFFERS_URL` | La URL del receptor de descuentos, si no es la de producción de Vercel | `https://<dominio de producción>/api/crossup/offers` |
+| `CROSSUP_OFFERS_MODE` | `code`: un código de un solo uso para quien toma la oferta. `automatic`: un descuento automático para cualquiera | `code` |
 
 ## Lo que manda
 

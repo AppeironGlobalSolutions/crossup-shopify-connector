@@ -1,9 +1,18 @@
 import { describe, expect, test } from "bun:test";
 import { offersConfig } from "../src/config";
-import { type OfferDiscountEvent, sign, verifySignature } from "../src/offers/protocol";
+import { type OfferDiscountEvent, parseEvent, sign, verifySignature } from "../src/offers/protocol";
 import { handleOfferRequest } from "../src/offers/receive";
 import { describeSummary, reconcileOfferDiscounts } from "../src/offers/reconcile";
-import { automaticGid, basicInputs, bxgyInput, productGid } from "../src/offers/shopify";
+import {
+  automaticGid,
+  basicInputs,
+  bxgyInput,
+  codeBasicInput,
+  codeGid,
+  newOfferCode,
+  productGid,
+  tierFor,
+} from "../src/offers/shopify";
 
 const SECRET = "s".repeat(40);
 const NOW = new Date("2026-12-01T21:00:00Z");
@@ -76,13 +85,71 @@ function created(field: "discountAutomaticBxgyCreate" | "discountAutomaticBasicC
 
 const deleted = { discountAutomaticDelete: { deletedAutomaticDiscountId: "x", userErrors: [] } };
 
+function createdCode(field: "discountCodeBxgyCreate" | "discountCodeBasicCreate") {
+  nextId++;
+  return {
+    [field]: {
+      codeDiscountNode: { id: `gid://shopify/DiscountCodeNode/${nextId}` },
+      userErrors: [],
+    },
+  };
+}
+
+const scopes = (handles: string[]) => ({
+  currentAppInstallation: { accessScopes: handles.map((handle) => ({ handle })) },
+});
+
 function shopify(call: Call) {
   if (call.query.includes("discountAutomaticBxgyCreate"))
     return created("discountAutomaticBxgyCreate");
   if (call.query.includes("discountAutomaticBasicCreate"))
     return created("discountAutomaticBasicCreate");
   if (call.query.includes("discountAutomaticDelete")) return deleted;
+  if (call.query.includes("discountCodeBxgyCreate")) return createdCode("discountCodeBxgyCreate");
+  if (call.query.includes("discountCodeBasicCreate")) return createdCode("discountCodeBasicCreate");
+  if (call.query.includes("discountCodeDelete"))
+    return { discountCodeDelete: { deletedCodeDiscountId: "x", userErrors: [] } };
+  if (call.query.includes("currentAppInstallation"))
+    return scopes(["read_products", "write_discounts"]);
+  if (call.query.includes("nodes(ids")) {
+    return { nodes: (call.variables.ids as string[]).map((id) => ({ id })) };
+  }
+  if (call.query.includes("discountNodes")) {
+    return { discountNodes: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } };
+  }
   throw new Error(`consulta inesperada: ${call.query.slice(0, 40)}`);
+}
+
+/** Lo que devuelve la búsqueda de descuentos de Shopify. */
+function discountNodes(
+  nodes: Array<{ id: string; type: string; tags: string[]; createdAt?: string; endsAt?: string }>,
+) {
+  return {
+    discountNodes: {
+      nodes: nodes.map((node) => ({
+        id: node.id,
+        discount: {
+          __typename: node.type,
+          tags: node.tags,
+          createdAt: node.createdAt,
+          ...(node.endsAt === undefined ? {} : { endsAt: node.endsAt }),
+        },
+      })),
+      pageInfo: { hasNextPage: false, endCursor: null },
+    },
+  };
+}
+
+const automaticDeps = { secret: SECRET, connectionId: "cn_test", mode: "automatic" as const };
+const codeDeps = { secret: SECRET, connectionId: "cn_test", mode: "code" as const };
+
+function codeEvent(overrides: Partial<OfferDiscountEvent> = {}): OfferDiscountEvent {
+  return {
+    ...bundleEvent(),
+    event: "offer_discount.code",
+    code_request: { quantity: 3, expires_at: "2026-12-02T03:00:00Z" },
+    ...overrides,
+  };
 }
 
 function signedRequest(event: unknown, secret = SECRET, at = nowSeconds) {
@@ -159,17 +226,17 @@ describe("lo que se crea en Shopify", () => {
   });
 });
 
-describe("el receptor", () => {
+describe("el receptor en modo automatic", () => {
   test("aplica una sugerencia, devuelve el id y recién después borra lo viejo", async () => {
     const { admin, calls } = fakeAdmin(shopify);
     const event = suggestionEvent({ provider_refs: ["gid://shopify/DiscountAutomaticNode/7"] });
     const response = await handleOfferRequest(signedRequest(event), {
       admin,
-      secret: SECRET,
-      connectionId: "cn_test",
+      ...automaticDeps,
       now: () => NOW,
     });
     expect(response.status).toBe(200);
+    expect(response.body.mode).toBe("automatic");
     expect((response.body.provider_refs as string[])[0]).toMatch(
       /^gid:\/\/shopify\/DiscountAutomaticNode\/\d+$/,
     );
@@ -184,8 +251,7 @@ describe("el receptor", () => {
     const { admin, calls } = fakeAdmin(shopify);
     const response = await handleOfferRequest(signedRequest(bundleEvent()), {
       admin,
-      secret: SECRET,
-      connectionId: "cn_test",
+      ...automaticDeps,
       now: () => NOW,
     });
     expect(response.status).toBe(200);
@@ -209,8 +275,7 @@ describe("el receptor", () => {
     });
     const response = await handleOfferRequest(signedRequest(bundleEvent()), {
       admin,
-      secret: SECRET,
-      connectionId: "cn_test",
+      ...automaticDeps,
       now: () => NOW,
     });
     expect(response.status).toBe(409);
@@ -226,8 +291,7 @@ describe("el receptor", () => {
     });
     const response = await handleOfferRequest(signedRequest(suggestionEvent()), {
       admin,
-      secret: SECRET,
-      connectionId: "cn_test",
+      ...automaticDeps,
       now: () => NOW,
     });
     expect(response).toEqual({
@@ -254,15 +318,14 @@ describe("el receptor", () => {
     }));
     const response = await handleOfferRequest(signedRequest(suggestionEvent()), {
       admin,
-      secret: SECRET,
-      connectionId: "cn_test",
+      ...automaticDeps,
       now: () => NOW,
     });
     expect(response.status).toBe(422);
     expect(response.body.code).toBe("product_not_found");
   });
 
-  test("una baja borra los ids y contesta sin ids", async () => {
+  test("una baja borra los ids, busca los códigos de la oferta y contesta sin ids", async () => {
     const { admin, calls } = fakeAdmin(shopify);
     const event = suggestionEvent({
       event: "offer_discount.remove",
@@ -271,12 +334,14 @@ describe("el receptor", () => {
     });
     const response = await handleOfferRequest(signedRequest(event), {
       admin,
-      secret: SECRET,
-      connectionId: "cn_test",
+      ...automaticDeps,
       now: () => NOW,
     });
     expect(response).toEqual({ status: 200, body: { provider_refs: [] } });
-    expect(calls).toHaveLength(1);
+    expect(calls.map((call) => call.variables)).toEqual([
+      { id: "gid://shopify/DiscountAutomaticNode/7" },
+      { cursor: null, query: "tag:crossup-offer-suggestion-6b0f59d13c554b9850527b8d" },
+    ]);
   });
 
   test("rechaza la firma mala, el método, otra conexión y un aviso mal formado sin tocar Shopify", async () => {
@@ -323,7 +388,7 @@ describe("la red de cada hora", () => {
     return { fetchImpl, reports };
   }
 
-  test("repone lo que falta, termina las bajas y borra los huérfanos viejos", async () => {
+  test("en modo automatic repone lo que falta, termina las bajas y borra los huérfanos viejos", async () => {
     const wanted = [
       {
         offer_kind: "suggestion",
@@ -368,30 +433,26 @@ describe("la red de cada hora", () => {
         // La 1 la borraron a mano; la 2 y la 3 siguen.
         return { nodes: ids.map((id) => (id.endsWith("/1") ? null : { id })) };
       }
-      if (call.query.includes("discountNodes")) {
-        return {
-          discountNodes: {
-            nodes: [
-              {
-                id: "gid://shopify/DiscountNode/2",
-                discount: { createdAt: "2026-11-01T00:00:00Z" },
-              },
-              {
-                id: "gid://shopify/DiscountNode/3",
-                discount: { createdAt: "2026-11-01T00:00:00Z" },
-              },
-              {
-                id: "gid://shopify/DiscountNode/50",
-                discount: { createdAt: "2026-11-01T00:00:00Z" },
-              },
-              {
-                id: "gid://shopify/DiscountNode/51",
-                discount: { createdAt: "2026-12-01T20:58:00Z" },
-              },
-            ],
-            pageInfo: { hasNextPage: false, endCursor: null },
+      if (call.query.includes("discountNodes") && call.variables.query === "tag:crossup") {
+        const automatic = (id: number, createdAt: string) => ({
+          id: `gid://shopify/DiscountNode/${id}`,
+          type: "DiscountAutomaticBasic",
+          tags: ["crossup", `crossup-offer-bundle-x${id}`],
+          createdAt,
+        });
+        return discountNodes([
+          automatic(2, "2026-11-01T00:00:00Z"),
+          automatic(3, "2026-11-01T00:00:00Z"),
+          automatic(50, "2026-11-01T00:00:00Z"),
+          automatic(51, "2026-12-01T20:58:00Z"),
+          // De otra app, con una etiqueta parecida: no se toca.
+          {
+            id: "gid://shopify/DiscountNode/60",
+            type: "DiscountAutomaticBasic",
+            tags: ["crossup-promo"],
+            createdAt: "2026-11-01T00:00:00Z",
           },
-        };
+        ]);
       }
       return shopify(call);
     });
@@ -403,10 +464,19 @@ describe("la red de cada hora", () => {
         connectionId: "cn_test",
         token: "cct_test",
       },
+      mode: "automatic",
       fetchImpl,
       now: () => NOW,
     });
-    expect(summary).toEqual({ wanted: 4, restored: 1, removed: 1, orphans: 1, failed: 0 });
+    expect(summary).toEqual({
+      wanted: 4,
+      restored: 1,
+      switched: 0,
+      removed: 1,
+      orphans: 1,
+      expiredCodes: 0,
+      failed: 0,
+    });
     expect(
       reports.map((report) => [report.path, (report.body as { state: string }).state]),
     ).toEqual([
@@ -425,6 +495,362 @@ describe("la red de cada hora", () => {
   });
 });
 
+describe("el modo code (ADR 0031)", () => {
+  test("el código: CU- y ocho letras que se leen sin dudar", () => {
+    const codes = new Set(Array.from({ length: 200 }, () => newOfferCode()));
+    for (const code of codes) expect(code).toMatch(/^CU-[A-HJ-NP-Z2-9]{8}$/);
+    expect(codes.size).toBe(200);
+    expect(newOfferCode(() => new Uint8Array(8))).toBe("CU-AAAAAAAA");
+  });
+
+  test("el tramo: el más alto que alcanza la cantidad, y el primero si no alcanza o no viene", () => {
+    const tiers = [
+      { min_quantity: 3, percentage: 20 },
+      { min_quantity: 2, percentage: 10 },
+    ];
+    expect(tierFor(tiers, 3)?.percentage).toBe(20);
+    expect(tierFor(tiers, 5)?.percentage).toBe(20);
+    expect(tierFor(tiers, 2)?.percentage).toBe(10);
+    expect(tierFor(tiers, 1)?.percentage).toBe(10);
+    expect(tierFor(tiers)?.percentage).toBe(10);
+    expect(tierFor([], 3)).toBeUndefined();
+  });
+
+  test("el aviso de código pide discount y code_request bien formados", () => {
+    expect(typeof parseEvent(codeEvent())).toBe("object");
+    expect(parseEvent(codeEvent({ code_request: undefined }))).toBe(
+      "un code necesita su code_request",
+    );
+    expect(parseEvent(codeEvent({ code_request: { expires_at: "mañana" } }))).toBe(
+      "code_request.expires_at mal formado",
+    );
+    expect(
+      parseEvent(
+        codeEvent({ code_request: { quantity: 1.5, expires_at: "2026-12-02T03:00:00Z" } }),
+      ),
+    ).toBe("code_request.quantity mal formado");
+    expect(parseEvent(codeEvent({ discount: undefined }))).toBe("un code necesita su discount");
+  });
+
+  test("un código de combo: un solo uso, el tramo que alcanzó, vence antes que la oferta y lleva sus etiquetas", () => {
+    // biome-ignore lint/suspicious/noExplicitAny: el input de Shopify es JSON libre y el test lo recorre.
+    const input = codeBasicInput(codeEvent(), NOW, "CU-ABCDEFGH") as Record<string, any>;
+    expect(input.code).toBe("CU-ABCDEFGH");
+    expect(input.title).toBe("Combo parrillero · CU-ABCDEFGH");
+    expect(input.usageLimit).toBe(1);
+    expect(input.appliesOncePerCustomer).toBe(true);
+    expect(input.tags).toEqual(["crossup-code", "crossup-offer-bundle-b1"]);
+    expect(input.context).toEqual({ all: "ALL" });
+    // Arranca unos minutos antes: un reloj adelantado no lo deja programado.
+    expect(Date.parse(input.startsAt)).toBeLessThan(NOW.getTime());
+    expect(input.endsAt).toBe("2026-12-02T03:00:00Z");
+    expect(input.minimumRequirement).toEqual({ quantity: { greaterThanOrEqualToQuantity: "3" } });
+    expect(input.customerGets.value).toEqual({ percentage: 0.2 });
+    // Si la oferta termina antes que el código, manda la oferta.
+    const ending = codeEvent();
+    ending.discount = { ...ending.discount, type: "bundle", ends_at: "2026-12-01T23:00:00Z" };
+    // biome-ignore lint/suspicious/noExplicitAny: idem.
+    expect((codeBasicInput(ending, NOW, "CU-ABCDEFGH") as Record<string, any>).endsAt).toBe(
+      "2026-12-01T23:00:00Z",
+    );
+  });
+
+  test("al guardar valida sin crear nada, saca lo automático de antes y contesta en modo code", async () => {
+    const { admin, calls } = fakeAdmin(shopify);
+    const event = bundleEvent();
+    event.provider_refs = ["gid://shopify/DiscountAutomaticNode/7"];
+    const response = await handleOfferRequest(signedRequest(event), {
+      admin,
+      ...codeDeps,
+      now: () => NOW,
+    });
+    expect(response).toEqual({ status: 200, body: { provider_refs: [], mode: "code" } });
+    expect(calls.some((call) => /Create\(/.test(call.query))).toBe(false);
+    expect(
+      calls.map(
+        (call) =>
+          call.query.match(/(currentAppInstallation|nodes\(ids|discountAutomaticDelete)/)?.[1],
+      ),
+    ).toEqual(["currentAppInstallation", "nodes(ids", "discountAutomaticDelete"]);
+    expect(calls[1]?.variables).toEqual({
+      ids: ["gid://shopify/Product/1", "gid://shopify/Product/2", "gid://shopify/Product/3"],
+    });
+  });
+
+  test("al guardar sin write_discounts, o con un producto que no existe, contesta el motivo y no borra nada", async () => {
+    const noScope = fakeAdmin((call) =>
+      call.query.includes("currentAppInstallation") ? scopes(["read_products"]) : shopify(call),
+    );
+    const missingProduct = fakeAdmin((call) =>
+      call.query.includes("nodes(ids")
+        ? {
+            nodes: (call.variables.ids as string[]).map((id) =>
+              id.endsWith("/2") ? null : { id },
+            ),
+          }
+        : shopify(call),
+    );
+    const event = bundleEvent();
+    event.provider_refs = ["gid://shopify/DiscountAutomaticNode/7"];
+    const first = await handleOfferRequest(signedRequest(event), {
+      admin: noScope.admin,
+      ...codeDeps,
+      now: () => NOW,
+    });
+    expect(first.status).toBe(403);
+    expect(first.body.code).toBe("provider_scope_missing");
+    const second = await handleOfferRequest(signedRequest(event), {
+      admin: missingProduct.admin,
+      ...codeDeps,
+      now: () => NOW,
+    });
+    expect(second.status).toBe(422);
+    expect(second.body.code).toBe("product_not_found");
+    for (const { calls } of [noScope, missingProduct]) {
+      expect(calls.some((call) => call.query.includes("Delete"))).toBe(false);
+    }
+  });
+
+  test("al canjear un combo crea el código del carrito y contesta código e id", async () => {
+    const { admin, calls } = fakeAdmin(shopify);
+    const response = await handleOfferRequest(signedRequest(codeEvent()), {
+      admin,
+      ...codeDeps,
+      now: () => NOW,
+    });
+    expect(response.status).toBe(200);
+    expect(response.body.mode).toBe("code");
+    expect(response.body.code).toMatch(/^CU-[A-HJ-NP-Z2-9]{8}$/);
+    expect(response.body.provider_refs as string[]).toHaveLength(1);
+    expect((response.body.provider_refs as string[])[0]).toMatch(
+      /^gid:\/\/shopify\/DiscountCodeNode\/\d+$/,
+    );
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.query).toContain("discountCodeBasicCreate");
+    // biome-ignore lint/suspicious/noExplicitAny: el input de Shopify es JSON libre y el test lo recorre.
+    const input = calls[0]?.variables.input as Record<string, any>;
+    expect(input.code).toBe(response.body.code);
+    expect(input.usageLimit).toBe(1);
+  });
+
+  test("al canjear una sugerencia crea un «comprá X y llevate Y» con código", async () => {
+    const { admin, calls } = fakeAdmin(shopify);
+    const event = suggestionEvent({
+      event: "offer_discount.code",
+      code_request: { expires_at: "2026-12-02T03:00:00Z" },
+    });
+    const response = await handleOfferRequest(signedRequest(event), {
+      admin,
+      ...codeDeps,
+      now: () => NOW,
+    });
+    expect(response.status).toBe(200);
+    expect(calls[0]?.query).toContain("discountCodeBxgyCreate");
+    // biome-ignore lint/suspicious/noExplicitAny: idem.
+    const input = calls[0]?.variables.input as Record<string, any>;
+    expect(input.tags).toEqual([
+      "crossup-code",
+      "crossup-offer-suggestion-6b0f59d13c554b9850527b8d",
+    ]);
+    expect(input.customerBuys.items.products.productsToAdd).toEqual(["gid://shopify/Product/111"]);
+  });
+
+  test("si el código ya existe en la tienda, prueba con otro", async () => {
+    const { admin, calls } = fakeAdmin((call, index) => {
+      if (index === 0) {
+        return {
+          discountCodeBasicCreate: {
+            codeDiscountNode: null,
+            userErrors: [
+              {
+                field: ["basicCodeDiscount", "code"],
+                message: "Code must be unique. Please try a different code.",
+                code: "TAKEN",
+              },
+            ],
+          },
+        };
+      }
+      return shopify(call);
+    });
+    const response = await handleOfferRequest(signedRequest(codeEvent()), {
+      admin,
+      ...codeDeps,
+      now: () => NOW,
+    });
+    expect(response.status).toBe(200);
+    expect(calls).toHaveLength(2);
+    expect(calls[0]?.variables.input).not.toEqual(calls[1]?.variables.input);
+  });
+
+  test("un código vencido o un conector en modo automatic no crean nada", async () => {
+    const { admin, calls } = fakeAdmin(shopify);
+    const expired = await handleOfferRequest(
+      signedRequest(
+        codeEvent({ code_request: { quantity: 2, expires_at: "2026-12-01T20:00:00Z" } }),
+      ),
+      { admin, ...codeDeps, now: () => NOW },
+    );
+    expect(expired.status).toBe(400);
+    const automatic = await handleOfferRequest(signedRequest(codeEvent()), {
+      admin,
+      ...automaticDeps,
+      now: () => NOW,
+    });
+    expect(automatic.status).toBe(422);
+    expect(automatic.body.code).toBe("unsupported_discount");
+    expect(calls).toHaveLength(0);
+  });
+
+  test("la baja borra sólo los códigos de esa oferta, con la etiqueta exacta", async () => {
+    const { admin, calls } = fakeAdmin((call) => {
+      if (call.query.includes("discountNodes")) {
+        return discountNodes([
+          {
+            id: "gid://shopify/DiscountNode/80",
+            type: "DiscountCodeBasic",
+            tags: ["crossup-code", "crossup-offer-bundle-b1"],
+          },
+          // La búsqueda puede traer de más: otra oferta y un automático.
+          {
+            id: "gid://shopify/DiscountNode/81",
+            type: "DiscountCodeBasic",
+            tags: ["crossup-code", "crossup-offer-bundle-b10"],
+          },
+          {
+            id: "gid://shopify/DiscountNode/82",
+            type: "DiscountAutomaticBasic",
+            tags: ["crossup", "crossup-offer-bundle-b1"],
+          },
+        ]);
+      }
+      return shopify(call);
+    });
+    const event = bundleEvent();
+    event.event = "offer_discount.remove";
+    event.discount = undefined;
+    const response = await handleOfferRequest(signedRequest(event), {
+      admin,
+      ...codeDeps,
+      now: () => NOW,
+    });
+    expect(response).toEqual({ status: 200, body: { provider_refs: [] } });
+    const codeDeletes = calls
+      .filter((call) => call.query.includes("discountCodeDelete"))
+      .map((call) => call.variables.id);
+    expect(codeDeletes).toEqual(["gid://shopify/DiscountCodeNode/80"]);
+    expect(calls.some((call) => call.query.includes("discountAutomaticDelete"))).toBe(false);
+  });
+
+  test("la red no repone automáticos: pasa a código los de antes, borra huérfanos y códigos vencidos", async () => {
+    const wanted = [
+      {
+        offer_kind: "bundle",
+        offer_id: "b1",
+        title: "Combo en código",
+        discount: bundleEvent().discount,
+        state: "synced",
+        mode: "code",
+        provider_refs: [],
+      },
+      {
+        offer_kind: "suggestion",
+        offer_id: "s1",
+        title: "Automático de antes",
+        discount: suggestionEvent().discount,
+        state: "synced",
+        mode: "automatic",
+        provider_refs: ["gid://shopify/DiscountAutomaticNode/1"],
+      },
+    ];
+    const reports: Array<{ path: string; body: unknown }> = [];
+    const fetchImpl = async (input: string, init?: RequestInit) => {
+      if (init?.method === "GET")
+        return new Response(JSON.stringify({ offer_discounts: wanted }), { status: 200 });
+      reports.push({
+        path: input.replace(/^.*\/connections\/cn_test/, ""),
+        body: JSON.parse(String(init?.body)),
+      });
+      return new Response(null, { status: 204 });
+    };
+    const { admin, calls } = fakeAdmin((call) => {
+      if (call.query.includes("discountNodes") && call.variables.query === "tag:crossup") {
+        return discountNodes([
+          {
+            id: "gid://shopify/DiscountNode/1",
+            type: "DiscountAutomaticBxgy",
+            tags: ["crossup", "crossup-offer-suggestion-s1"],
+            createdAt: "2026-11-01T00:00:00Z",
+          },
+          {
+            id: "gid://shopify/DiscountNode/9",
+            type: "DiscountAutomaticBasic",
+            tags: ["crossup", "crossup-offer-bundle-b9"],
+            createdAt: "2026-11-01T00:00:00Z",
+          },
+        ]);
+      }
+      if (call.query.includes("discountNodes") && call.variables.query === "tag:crossup-code") {
+        return discountNodes([
+          {
+            id: "gid://shopify/DiscountNode/70",
+            type: "DiscountCodeBasic",
+            tags: ["crossup-code", "crossup-offer-bundle-b1"],
+            createdAt: "2026-12-01T10:00:00Z",
+            endsAt: "2026-12-01T16:00:00Z",
+          },
+          {
+            id: "gid://shopify/DiscountNode/71",
+            type: "DiscountCodeBasic",
+            tags: ["crossup-code", "crossup-offer-bundle-b1"],
+            createdAt: "2026-12-01T20:00:00Z",
+            endsAt: "2026-12-02T02:00:00Z",
+          },
+        ]);
+      }
+      return shopify(call);
+    });
+    const summary = await reconcileOfferDiscounts({
+      admin,
+      crossup: {
+        baseUrl: "https://salespilot.example.com",
+        connectionId: "cn_test",
+        token: "cct_test",
+      },
+      mode: "code",
+      fetchImpl,
+      now: () => NOW,
+    });
+    expect(summary).toEqual({
+      wanted: 2,
+      restored: 0,
+      switched: 1,
+      removed: 0,
+      orphans: 2,
+      expiredCodes: 1,
+      failed: 0,
+    });
+    expect(reports).toEqual([
+      {
+        path: "/offer-discounts/suggestion/s1/provider-refs",
+        body: { state: "synced", mode: "code", provider_refs: [] },
+      },
+    ]);
+    expect(
+      calls.some((call) =>
+        /discountAutomatic(Basic|Bxgy)Create|discountCode(Basic|Bxgy)Create/.test(call.query),
+      ),
+    ).toBe(false);
+    expect(
+      calls
+        .filter((call) => call.query.includes("discountCodeDelete"))
+        .map((call) => call.variables.id),
+    ).toEqual(["gid://shopify/DiscountCodeNode/70"]);
+    expect(codeGid("gid://shopify/DiscountNode/70")).toBe("gid://shopify/DiscountCodeNode/70");
+    expect(describeSummary(summary)).toContain("1 pasados a código");
+  });
+});
+
 describe("la configuración", () => {
   test("se prende con el secreto y la URL sale del dominio de Vercel", () => {
     expect(offersConfig({}).enabled).toBe(false);
@@ -435,9 +861,16 @@ describe("la configuración", () => {
       }),
     ).toEqual({
       enabled: true,
+      mode: "code",
       secret: SECRET,
       url: "https://conector.vercel.app/api/crossup/offers",
     });
+    expect(
+      offersConfig({ CROSSUP_OFFERS_SECRET: SECRET, CROSSUP_OFFERS_MODE: "Automatic" }).mode,
+    ).toBe("automatic");
+    expect(() =>
+      offersConfig({ CROSSUP_OFFERS_SECRET: SECRET, CROSSUP_OFFERS_MODE: "a veces" }),
+    ).toThrow();
     expect(() => offersConfig({ CROSSUP_OFFERS_SECRET: "corto" })).toThrow();
     expect(() =>
       offersConfig({

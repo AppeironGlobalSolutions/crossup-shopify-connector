@@ -1,7 +1,7 @@
 import { crossupConfig, offersConfig } from "../config";
 import { listWantedDiscounts, registerOfferEndpoint } from "../offers/crossup";
 import { describeSummary, reconcileOfferDiscounts } from "../offers/reconcile";
-import { taggedDiscounts } from "../offers/shopify";
+import { taggedCodes, taggedDiscounts } from "../offers/shopify";
 import type { Deps } from "./deps";
 
 export interface OffersFlags {
@@ -10,7 +10,7 @@ export interface OffersFlags {
 }
 
 /**
- * Los descuentos de las ofertas (ADR 0030 de SalesPilot). En seco muestra qué
+ * Los descuentos de las ofertas (ADRs 0030 y 0031 de SalesPilot). En seco muestra qué
  * pide CrossUp y qué descuentos de CrossUp hay en Shopify; con `--apply`
  * registra a dónde te avisa CrossUp y deja Shopify como tiene que estar, igual
  * que la corrida de cada hora.
@@ -26,11 +26,15 @@ export async function offers(deps: Deps, flags: OffersFlags): Promise<void> {
   if (!flags.apply) {
     const wanted = await listWantedDiscounts(crossup);
     const tagged = await taggedDiscounts(deps.admin);
+    const codes = await taggedCodes(deps.admin);
     const byState = wanted.reduce<Record<string, number>>((counts, item) => {
       counts[item.state] = (counts[item.state] ?? 0) + 1;
       return counts;
     }, {});
     deps.log(`URL de los avisos: ${config.url ?? "(falta CROSSUP_OFFERS_URL)"}`);
+    deps.log(
+      `Modo: ${config.mode}${config.mode === "code" ? " (un código por carrito, para quien toma la oferta)" : " (automático: lo recibe cualquiera)"}`,
+    );
     deps.log(
       `CrossUp pide: ${wanted.length} (${
         Object.entries(byState)
@@ -38,7 +42,8 @@ export async function offers(deps: Deps, flags: OffersFlags): Promise<void> {
           .join(" · ") || "ninguno"
       })`,
     );
-    deps.log(`En Shopify, con la etiqueta crossup: ${tagged.length}`);
+    deps.log(`En Shopify, automáticos con la etiqueta crossup: ${tagged.length}`);
+    deps.log(`En Shopify, códigos de un solo uso (crossup-code): ${codes.length}`);
     deps.log("Con --apply se registra la URL y se corre la red.");
     return;
   }
@@ -49,5 +54,9 @@ export async function offers(deps: Deps, flags: OffersFlags): Promise<void> {
   }
   await registerOfferEndpoint(crossup, { url: config.url, secret: config.secret });
   deps.log(`Registrado: CrossUp avisa a ${config.url}`);
-  deps.log(describeSummary(await reconcileOfferDiscounts({ admin: deps.admin, crossup })));
+  deps.log(
+    describeSummary(
+      await reconcileOfferDiscounts({ admin: deps.admin, crossup, mode: config.mode }),
+    ),
+  );
 }

@@ -1,25 +1,36 @@
+import { randomBytes } from "node:crypto";
 import type { ShopifyAdmin } from "../shopify/admin";
 import { asOfferError, OfferError } from "./errors";
-import type { OfferDiscount, OfferDiscountEvent, OfferKind } from "./protocol";
+import type { OfferDiscount, OfferDiscountEvent, OfferDiscountTier, OfferKind } from "./protocol";
 
 /**
- * Cómo se aplica en Shopify el descuento de una oferta: con descuentos
- * automáticos de la Admin API, que corren en todos los planes y que Shopify
- * aplica en el carrito y en el checkout.
+ * Cómo se aplica en Shopify el descuento de una oferta, con la Admin API, en
+ * todos los planes. Hay dos modos (ADR 0031 de SalesPilot):
+ *
+ * - **code** (el de siempre): un código de un solo uso por carrito, que se
+ *   crea cuando el comprador toma la oferta. Lo recibe sólo él.
+ * - **automatic**: un descuento automático que se crea al guardar y que recibe
+ *   cualquiera que lleve esos productos.
+ *
+ * En los dos:
  *
  * - `buy_x_get_y` → «Comprá X y llevate Y»: 1 unidad de un disparador da el %
  *   en 1 unidad de un recomendado.
- * - `bundle` → un «monto en productos» por tramo: el % sobre los productos del
- *   combo con un mínimo de unidades entre ellos.
+ * - `bundle` → un «monto en productos»: el % sobre los productos del combo con
+ *   un mínimo de unidades entre ellos. Un automático va uno por tramo; un
+ *   código lleva el tramo que alcanzó el comprador.
  *
- * Todos van con la etiqueta `crossup` (y una por oferta), combinables con los
- * descuentos de producto, de pedido y de envío. Shopify permite hasta 25
- * automáticos activos por tienda, contando los de otras apps.
+ * Los automáticos van con la etiqueta `crossup`, y los códigos con
+ * `crossup-code`; los dos, con una por oferta. Combinan con los descuentos de
+ * producto, de pedido y de envío. Shopify permite hasta 25 automáticos activos
+ * por tienda, contando los de otras apps; los códigos no tienen ese tope.
  */
 
 type Admin = Pick<ShopifyAdmin, "query">;
 
 export const OFFER_TAG = "crossup";
+/** La etiqueta de los códigos de un solo uso: no son huérfanos de los automáticos. */
+export const CODE_TAG = "crossup-code";
 
 export function offerTag(kind: OfferKind, id: string): string {
   return `crossup-offer-${kind}-${id}`;
@@ -49,6 +60,38 @@ export function automaticGid(ref: string): string {
   return match ? `gid://shopify/DiscountAutomaticNode/${match[2]}` : ref.trim();
 }
 
+/** El id de un código, venga como `DiscountCodeNode` (la creación) o como `DiscountNode` (la búsqueda). */
+export function codeGid(ref: string): string {
+  const match = GID.exec(ref.trim());
+  return match ? `gid://shopify/DiscountCodeNode/${match[2]}` : ref.trim();
+}
+
+/** Sin 0, O, 1 ni I: el comprador puede tener que leerlo. 32 letras: sin sesgo con un byte. */
+const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+/** Un código nuevo: `CU-` y ocho letras al azar (40 bits). */
+export function newOfferCode(random: (size: number) => Uint8Array = randomBytes): string {
+  let suffix = "";
+  for (const byte of random(8)) suffix += CODE_ALPHABET[byte % CODE_ALPHABET.length];
+  return `CU-${suffix}`;
+}
+
+/**
+ * El tramo que alcanzó el comprador: el más alto cuyo mínimo entra en
+ * `quantity`. Sin `quantity`, o con menos que el primero, el primero: el código
+ * no aplica hasta que el carrito llegue a su mínimo.
+ */
+export function tierFor(
+  tiers: OfferDiscountTier[],
+  quantity?: number,
+): OfferDiscountTier | undefined {
+  const sorted = [...tiers].sort((a, b) => a.min_quantity - b.min_quantity);
+  let chosen = sorted[0];
+  for (const tier of sorted)
+    if (quantity !== undefined && tier.min_quantity <= quantity) chosen = tier;
+  return chosen;
+}
+
 function fraction(percentage: number): number {
   return Math.round((percentage / 100) * 10_000) / 10_000;
 }
@@ -69,8 +112,8 @@ function common(event: OfferDiscountEvent, now: Date) {
   };
 }
 
-/** El input de `discountAutomaticBxgyCreate` de una sugerencia manual. */
-export function bxgyInput(event: OfferDiscountEvent, now: Date): Record<string, unknown> {
+/** Lo que compra y lo que lleva una sugerencia manual, igual en los dos modos. */
+function bxgyItems(event: OfferDiscountEvent): Record<string, unknown> {
   const discount = event.discount as OfferDiscount;
   const buy = discount.buy_product_ids ?? [];
   const get = discount.get_product_ids ?? [];
@@ -81,8 +124,6 @@ export function bxgyInput(event: OfferDiscountEvent, now: Date): Record<string, 
     );
   }
   return {
-    title: title(event),
-    ...common(event, now),
     customerBuys: {
       value: { quantity: "1" },
       items: { products: { productsToAdd: buy.map(productGid) } },
@@ -97,6 +138,11 @@ export function bxgyInput(event: OfferDiscountEvent, now: Date): Record<string, 
       items: { products: { productsToAdd: get.map(productGid) } },
     },
   };
+}
+
+/** El input de `discountAutomaticBxgyCreate` de una sugerencia manual. */
+export function bxgyInput(event: OfferDiscountEvent, now: Date): Record<string, unknown> {
+  return { title: title(event), ...common(event, now), ...bxgyItems(event) };
 }
 
 /** Un input de `discountAutomaticBasicCreate` por tramo del combo. */
@@ -122,6 +168,66 @@ export function basicInputs(event: OfferDiscountEvent, now: Date): Record<string
       items: { products: { productsToAdd: products } },
     },
   }));
+}
+
+/** Cuánto antes de ahora arranca un código: un reloj adelantado no lo deja programado. */
+const CODE_START_SKEW_MS = 5 * 60_000;
+
+function earliest(first: string, second?: string): string {
+  if (!second) return first;
+  return Date.parse(second) < Date.parse(first) ? second : first;
+}
+
+/** Lo común de un código de un solo uso para el carrito de quien tomó la oferta. */
+function codeCommon(event: OfferDiscountEvent, now: Date, code: string) {
+  const discount = event.discount as OfferDiscount;
+  const expiresAt = event.code_request?.expires_at;
+  if (!expiresAt) throw new OfferError("invalid_event", "Un código necesita su vencimiento.");
+  return {
+    title: `${title(event)} · ${code}`.slice(0, MAX_TITLE),
+    code,
+    startsAt: new Date(now.getTime() - CODE_START_SKEW_MS).toISOString(),
+    endsAt: earliest(expiresAt, discount.ends_at),
+    usageLimit: 1,
+    appliesOncePerCustomer: true,
+    combinesWith: COMBINES_WITH,
+    tags: [CODE_TAG, offerTag(event.offer.kind, event.offer.id)],
+    context: { all: "ALL" },
+  };
+}
+
+/** El input de `discountCodeBxgyCreate` de una sugerencia manual. */
+export function codeBxgyInput(
+  event: OfferDiscountEvent,
+  now: Date,
+  code: string,
+): Record<string, unknown> {
+  return { ...codeCommon(event, now, code), ...bxgyItems(event) };
+}
+
+/** El input de `discountCodeBasicCreate` de un combo, con el tramo que alcanzó el comprador. */
+export function codeBasicInput(
+  event: OfferDiscountEvent,
+  now: Date,
+  code: string,
+): Record<string, unknown> {
+  const discount = event.discount as OfferDiscount;
+  const products = (discount.product_ids ?? []).map(productGid);
+  const tier = tierFor(discount.tiers ?? [], event.code_request?.quantity);
+  if (products.length < 2 || !tier) {
+    throw new OfferError(
+      "unsupported_discount",
+      "Un combo necesita al menos dos productos y un tramo.",
+    );
+  }
+  return {
+    ...codeCommon(event, now, code),
+    minimumRequirement: { quantity: { greaterThanOrEqualToQuantity: String(tier.min_quantity) } },
+    customerGets: {
+      value: { percentage: fraction(tier.percentage) },
+      items: { products: { productsToAdd: products } },
+    },
+  };
 }
 
 interface UserError {
@@ -160,13 +266,46 @@ const NODES = `query CrossupOfferNodes($ids: [ID!]!) {
   nodes(ids: $ids) { id }
 }`;
 
-const TAGGED = `query CrossupOfferTagged($cursor: String) {
-  discountNodes(first: 100, after: $cursor, query: "tag:crossup") {
+interface CodeCreatePayload {
+  codeDiscountNode: { id: string } | null;
+  userErrors: UserError[];
+}
+
+const CODE_BXGY_CREATE = `mutation CrossupOfferCodeBxgy($input: DiscountCodeBxgyInput!) {
+  discountCodeBxgyCreate(bxgyCodeDiscount: $input) {
+    codeDiscountNode { id }
+    userErrors { field message code }
+  }
+}`;
+
+const CODE_BASIC_CREATE = `mutation CrossupOfferCodeBasic($input: DiscountCodeBasicInput!) {
+  discountCodeBasicCreate(basicCodeDiscount: $input) {
+    codeDiscountNode { id }
+    userErrors { field message code }
+  }
+}`;
+
+const CODE_DELETE = `mutation CrossupOfferCodeDelete($id: ID!) {
+  discountCodeDelete(id: $id) {
+    deletedCodeDiscountId
+    userErrors { field message code }
+  }
+}`;
+
+const SCOPES = `query CrossupOfferScopes {
+  currentAppInstallation { accessScopes { handle } }
+}`;
+
+const TAGGED = `query CrossupOfferTagged($cursor: String, $query: String!) {
+  discountNodes(first: 100, after: $cursor, query: $query) {
     nodes {
       id
       discount {
-        ... on DiscountAutomaticBxgy { createdAt }
-        ... on DiscountAutomaticBasic { createdAt }
+        __typename
+        ... on DiscountAutomaticBxgy { createdAt tags }
+        ... on DiscountAutomaticBasic { createdAt tags }
+        ... on DiscountCodeBxgy { createdAt endsAt tags }
+        ... on DiscountCodeBasic { createdAt endsAt tags }
       }
     }
     pageInfo { hasNextPage endCursor }
@@ -291,25 +430,225 @@ export async function existingRefs(admin: Admin, refs: string[]): Promise<Set<st
 
 export interface TaggedDiscount {
   id: string;
+  /** `automatic` o `code`; lo demás (de otras apps o a mano) no se lista. */
+  method: "automatic" | "code";
   createdAt?: string;
+  endsAt?: string | null;
+  tags: string[];
 }
 
-/** Los descuentos con la etiqueta `crossup` de la tienda. */
-export async function taggedDiscounts(admin: Admin): Promise<TaggedDiscount[]> {
+const AUTOMATIC_TYPES = new Set(["DiscountAutomaticBxgy", "DiscountAutomaticBasic"]);
+const CODE_TYPES = new Set(["DiscountCodeBxgy", "DiscountCodeBasic"]);
+
+/**
+ * Los descuentos que devuelve una búsqueda por etiqueta. La búsqueda de
+ * Shopify puede traer de más (parte las etiquetas en palabras), así que la
+ * etiqueta se compara exacta acá.
+ */
+async function searchTagged(admin: Admin, tag: string): Promise<TaggedDiscount[]> {
   const found: TaggedDiscount[] = [];
   let cursor: string | null = null;
   for (let page = 0; page < 20; page++) {
     const data: {
       discountNodes: {
-        nodes: Array<{ id: string; discount: { createdAt?: string } | null }>;
+        nodes: Array<{
+          id: string;
+          discount: {
+            __typename?: string;
+            createdAt?: string;
+            endsAt?: string | null;
+            tags?: string[];
+          } | null;
+        }>;
         pageInfo: { hasNextPage: boolean; endCursor: string | null };
       };
-    } = await run(admin, TAGGED, { cursor });
+    } = await run(admin, TAGGED, { cursor, query: `tag:${tag}` });
     for (const node of data.discountNodes.nodes) {
-      found.push({ id: automaticGid(node.id), createdAt: node.discount?.createdAt });
+      const type = node.discount?.__typename ?? "";
+      const tags = node.discount?.tags ?? [];
+      if (!tags.includes(tag)) continue;
+      if (AUTOMATIC_TYPES.has(type)) {
+        found.push({
+          id: automaticGid(node.id),
+          method: "automatic",
+          createdAt: node.discount?.createdAt,
+          tags,
+        });
+      } else if (CODE_TYPES.has(type)) {
+        found.push({
+          id: codeGid(node.id),
+          method: "code",
+          createdAt: node.discount?.createdAt,
+          endsAt: node.discount?.endsAt ?? null,
+          tags,
+        });
+      }
     }
     if (!data.discountNodes.pageInfo.hasNextPage) break;
     cursor = data.discountNodes.pageInfo.endCursor;
   }
   return found;
+}
+
+/** Los descuentos automáticos con la etiqueta `crossup` de la tienda. */
+export async function taggedDiscounts(admin: Admin): Promise<TaggedDiscount[]> {
+  return (await searchTagged(admin, OFFER_TAG)).filter((found) => found.method === "automatic");
+}
+
+/** Los códigos de un solo uso de CrossUp; con `kind` e `id`, sólo los de esa oferta. */
+export async function taggedCodes(
+  admin: Admin,
+  offer?: { kind: OfferKind; id: string },
+): Promise<TaggedDiscount[]> {
+  const tag = offer ? offerTag(offer.kind, offer.id) : CODE_TAG;
+  return (await searchTagged(admin, tag)).filter(
+    (found) => found.method === "code" && found.tags.includes(CODE_TAG),
+  );
+}
+
+/** Borra códigos. Uno que ya no existe cuenta como borrado. */
+export async function removeCodeDiscounts(admin: Admin, refs: string[]): Promise<void> {
+  for (const ref of refs) {
+    const data = await run<{ discountCodeDelete: { userErrors: UserError[] } }>(
+      admin,
+      CODE_DELETE,
+      {
+        id: codeGid(ref),
+      },
+    );
+    const errors = data.discountCodeDelete.userErrors;
+    if (
+      errors.length > 0 &&
+      !errors.every((error) => /not exist|not found|doesn.t exist|no existe/i.test(error.message))
+    ) {
+      throw fromUserErrors(errors);
+    }
+  }
+}
+
+/** Borra los códigos que sigan vivos de una oferta. Devuelve cuántos. */
+export async function removeOfferCodes(
+  admin: Admin,
+  offer: { kind: OfferKind; id: string },
+): Promise<number> {
+  const codes = await taggedCodes(admin, offer);
+  await removeCodeDiscounts(
+    admin,
+    codes.map((code) => code.id),
+  );
+  return codes.length;
+}
+
+/**
+ * Lo que se puede saber al guardar en modo `code` sin crear nada: que el
+ * descuento tenga forma, que la app tenga `write_discounts` y que los
+ * productos existan en la tienda.
+ */
+export async function validateOfferDiscount(
+  admin: Admin,
+  event: OfferDiscountEvent,
+  now = new Date(),
+): Promise<void> {
+  const discount = event.discount;
+  if (!discount) throw new OfferError("invalid_event", "Un upsert necesita su discount.");
+  // Los mismos armados que el modo automático: tiran si falta algo.
+  if (discount.type === "buy_x_get_y") bxgyInput(event, now);
+  else basicInputs(event, now);
+  const scopes = await run<{
+    currentAppInstallation: { accessScopes: Array<{ handle: string }> } | null;
+  }>(admin, SCOPES, {});
+  const handles = (scopes.currentAppInstallation?.accessScopes ?? []).map((scope) => scope.handle);
+  if (!handles.includes("write_discounts")) {
+    throw new OfferError(
+      "provider_scope_missing",
+      "La app de Shopify no tiene el permiso write_discounts.",
+    );
+  }
+  const ids = [
+    ...new Set(
+      [
+        ...(discount.buy_product_ids ?? []),
+        ...(discount.get_product_ids ?? []),
+        ...(discount.product_ids ?? []),
+      ].map(productGid),
+    ),
+  ];
+  const data = await run<{ nodes: Array<{ id: string } | null> }>(admin, NODES, { ids });
+  if (data.nodes.length !== ids.length || data.nodes.some((node) => node === null)) {
+    throw new OfferError(
+      "product_not_found",
+      "Algún producto de la oferta no existe en la tienda.",
+    );
+  }
+}
+
+/**
+ * El guardado en modo `code`: valida y saca lo automático que la oferta tenía
+ * de antes (`provider_refs`), porque eso lo recibía cualquiera. Si no se pudo
+ * sacar ahora, lo saca la corrida de cada hora: lleva la etiqueta `crossup` y
+ * ninguna oferta lo reclama.
+ */
+export async function prepareCodeMode(
+  admin: Admin,
+  event: OfferDiscountEvent,
+  now = new Date(),
+): Promise<void> {
+  await validateOfferDiscount(admin, event, now);
+  await removeOfferDiscount(admin, event.provider_refs).catch(() => undefined);
+}
+
+export interface IssuedCode {
+  code: string;
+  ref: string;
+}
+
+function takenCode(error: UserError): boolean {
+  return (
+    error.code === "TAKEN" ||
+    ((error.field ?? []).at(-1) === "code" && /unique|taken|already/i.test(error.message))
+  );
+}
+
+/** Cuántas veces se prueba otro código si Shopify dice que ya existe. */
+const CODE_ATTEMPTS = 3;
+
+/**
+ * Crea el código de un solo uso para el carrito de quien tomó la oferta:
+ * `usageLimit: 1`, una vez por comprador, con vencimiento en `expires_at` (o
+ * antes, si la oferta termina antes).
+ */
+export async function issueOfferCode(
+  admin: Admin,
+  event: OfferDiscountEvent,
+  now = new Date(),
+  nextCode: () => string = newOfferCode,
+): Promise<IssuedCode> {
+  const discount = event.discount;
+  const expiresAt = Date.parse(event.code_request?.expires_at ?? "");
+  if (!discount || !Number.isFinite(expiresAt)) {
+    throw new OfferError("invalid_event", "Un código necesita su discount y su code_request.");
+  }
+  if (expiresAt <= now.getTime()) {
+    throw new OfferError("invalid_event", "El código vencería antes de crearse.");
+  }
+  for (let attempt = 0; attempt < CODE_ATTEMPTS; attempt++) {
+    const code = nextCode();
+    const data =
+      discount.type === "buy_x_get_y"
+        ? (
+            await run<{ discountCodeBxgyCreate: CodeCreatePayload }>(admin, CODE_BXGY_CREATE, {
+              input: codeBxgyInput(event, now, code),
+            })
+          ).discountCodeBxgyCreate
+        : (
+            await run<{ discountCodeBasicCreate: CodeCreatePayload }>(admin, CODE_BASIC_CREATE, {
+              input: codeBasicInput(event, now, code),
+            })
+          ).discountCodeBasicCreate;
+    if (data.codeDiscountNode && data.userErrors.length === 0) {
+      return { code, ref: codeGid(data.codeDiscountNode.id) };
+    }
+    if (!data.userErrors.some(takenCode)) throw fromUserErrors(data.userErrors);
+  }
+  throw new OfferError("provider_error", "No se pudo generar un código libre.");
 }

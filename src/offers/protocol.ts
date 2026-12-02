@@ -1,12 +1,14 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 
 /**
- * El aviso de descuentos de CrossUp (ADR 0030 de SalesPilot).
+ * El aviso de descuentos de CrossUp (ADRs 0030 y 0031 de SalesPilot).
  *
  * Cuando el merchant guarda en el panel una oferta con descuento, CrossUp le
- * manda al conector un `POST` firmado con lo que hay que aplicar. El conector
- * lo crea en la tienda y contesta con los ids; si no puede, contesta el motivo
- * y CrossUp apaga el descuento en el panel.
+ * manda al conector un `POST` firmado con lo que hay que aplicar. En modo
+ * `code` el conector lo valida y contesta sin crear nada; cuando un comprador
+ * toma la oferta, CrossUp vuelve a avisar (`offer_discount.code`) y el conector
+ * crea un código de un solo uso para ese carrito. Si no puede, contesta el
+ * motivo y CrossUp apaga el descuento en el panel.
  */
 
 export type OfferKind = "suggestion" | "bundle";
@@ -36,14 +38,40 @@ export interface OfferDiscount {
   ends_at?: string;
 }
 
+/**
+ * Cómo aplica la tienda el descuento (ADR 0031 de SalesPilot).
+ *
+ * - `code`: al guardar sólo se valida. Cuando un comprador toma la oferta,
+ *   CrossUp pide un código de un solo uso para su carrito
+ *   (`offer_discount.code`), y lo recibe sólo él.
+ * - `automatic`: un descuento automático de Shopify, que recibe cualquiera que
+ *   lleve esos productos (ADR 0030).
+ */
+export type OfferDiscountMode = "code" | "automatic";
+
+export type OfferEventName =
+  | "offer_discount.upsert"
+  | "offer_discount.remove"
+  | "offer_discount.code";
+
+/** Lo que pide CrossUp en un `offer_discount.code`. */
+export interface OfferCodeRequest {
+  /** Cuántas unidades de la oferta sumó el comprador: elige el tramo de un combo. */
+  quantity?: number;
+  /** Hasta cuándo vale el código (RFC 3339). */
+  expires_at: string;
+}
+
 export interface OfferDiscountEvent {
-  event: "offer_discount.upsert" | "offer_discount.remove";
+  event: OfferEventName;
   delivery_id: string;
   connection_id: string;
   offer: { kind: OfferKind; id: string; title?: string };
   discount?: OfferDiscount;
   /** Los ids que CrossUp sabe vivos en la tienda. */
   provider_refs: string[];
+  /** Sólo en `offer_discount.code`. */
+  code_request?: OfferCodeRequest;
   sent_at: string;
 }
 
@@ -92,15 +120,20 @@ export function verifySignature(
 }
 
 const KINDS = new Set(["suggestion", "bundle"]);
+const EVENTS = new Set<string>([
+  "offer_discount.upsert",
+  "offer_discount.remove",
+  "offer_discount.code",
+]);
+/** Lo más que puede pedir un canje: lo mismo que acepta SalesPilot. */
+const MAX_CODE_QUANTITY = 1000;
 const OFFER_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 /** Lee el aviso, o dice qué tiene mal. No valida el descuento a fondo: eso ya lo hizo CrossUp. */
 export function parseEvent(raw: unknown): OfferDiscountEvent | string {
   if (!raw || typeof raw !== "object") return "el cuerpo no es un objeto";
   const event = raw as Partial<OfferDiscountEvent>;
-  if (event.event !== "offer_discount.upsert" && event.event !== "offer_discount.remove") {
-    return "event desconocido";
-  }
+  if (typeof event.event !== "string" || !EVENTS.has(event.event)) return "event desconocido";
   if (!event.offer || !KINDS.has(event.offer.kind) || !OFFER_ID.test(event.offer.id ?? "")) {
     return "offer mal formada";
   }
@@ -111,10 +144,30 @@ export function parseEvent(raw: unknown): OfferDiscountEvent | string {
   ) {
     return "provider_refs mal formado";
   }
-  if (event.event === "offer_discount.upsert") {
+  if (event.event === "offer_discount.upsert" || event.event === "offer_discount.code") {
     const discount = event.discount;
     if (!discount || (discount.type !== "buy_x_get_y" && discount.type !== "bundle")) {
-      return "un upsert necesita su discount";
+      return event.event === "offer_discount.upsert"
+        ? "un upsert necesita su discount"
+        : "un code necesita su discount";
+    }
+  }
+  if (event.event === "offer_discount.code") {
+    const request = event.code_request;
+    if (!request || typeof request !== "object") return "un code necesita su code_request";
+    if (
+      typeof request.expires_at !== "string" ||
+      !Number.isFinite(Date.parse(request.expires_at))
+    ) {
+      return "code_request.expires_at mal formado";
+    }
+    if (
+      request.quantity !== undefined &&
+      (!Number.isInteger(request.quantity) ||
+        request.quantity < 0 ||
+        request.quantity > MAX_CODE_QUANTITY)
+    ) {
+      return "code_request.quantity mal formado";
     }
   }
   return event as OfferDiscountEvent;

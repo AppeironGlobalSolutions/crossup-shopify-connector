@@ -1,6 +1,6 @@
 import type { CrossupConfig } from "../config";
 import type { FetchLike } from "../shopify/token";
-import type { OfferDiscount, OfferKind } from "./protocol";
+import type { OfferDiscount, OfferDiscountMode, OfferKind } from "./protocol";
 
 /**
  * Las tres llamadas del conector a CrossUp para los descuentos, con el token
@@ -15,11 +15,15 @@ export interface WantedDiscount {
   discount: OfferDiscount;
   /** `synced`: tiene que estar. `removing`: tiene que salir. `failed`: no está ni tiene que estar. */
   state: "synced" | "failed" | "removing";
+  /** Cómo lo aplica la tienda (ADR 0031). Sin él, `automatic`. */
+  mode?: OfferDiscountMode;
   provider_refs: string[];
 }
 
 export interface ProviderRefsReport {
   state: "synced" | "removed" | "failed";
+  /** En un `synced`: `code` va sin refs (la red pasó a código un automático de antes). */
+  mode?: OfferDiscountMode;
   provider_refs: string[];
   error?: string;
 }
