@@ -58,6 +58,8 @@ organización: por eso la app es tuya, no de CrossUp.
 4. Copiá el **client ID** y la **clave secreta**: van en `SHOPIFY_CLIENT_ID` y
    `SHOPIFY_CLIENT_SECRET`.
 
+Para los descuentos de las ofertas (opcional, sección 8) sumá `write_discounts`.
+
 Ningún scope es de clientes. Las consultas no piden nombre, mail, teléfono,
 dirección, notas ni IP de nadie, y un test lo verifica (`test/queries.test.ts`).
 
@@ -216,9 +218,11 @@ un popup con los productos. Si la ficha o el popup reciben un combo de CrossUp
   «Elegí las variantes», y con menos de dos productos no hay combo.
 - **El botón** agrega todo lo elegido en un solo pedido al carrito. Lo que ya
   está en el carrito no se vuelve a agregar.
-- **El descuento del combo no se muestra.** La API no lo trae y Shopify no lo
-  aplicaría solo: el total es lo que se suma al carrito, con el precio de cada
-  producto.
+- **El descuento del combo se muestra sólo si Shopify lo aplica.** Con los
+  descuentos prendidos (sección 8), la API trae el del combo cuando ya está
+  creado en tu tienda, y el total sale con el tramo que alcanza y el precio de
+  antes tachado. Si no, el total es lo que se suma al carrito, con el precio de
+  cada producto.
 - **Señales:** una impresión por combo, un `add_to_cart` por producto (todos en
   el mismo envío) y `dismiss` con «No, gracias». El popup que se abre solo al
   agregar también manda `dismiss` si lo cierran sin tomarlo; en la ficha y en la
@@ -349,6 +353,63 @@ vuelve a registrar.
 - **El receptor tiene que ser público.** Con la protección estándar de Vercel
   el dominio de producción lo es.
 
+## 8 · Descuentos de las ofertas (opcional)
+
+En el admin de CrossUp podés darle descuento a una sugerencia manual
+(«llevá B con 10% al comprar A») o a un combo. Con esto prendido, el
+descuento se crea en Shopify **en el momento de guardar**, como un descuento
+automático, y Shopify lo aplica en el carrito y en el checkout.
+
+1. Guardás la oferta en el admin.
+2. CrossUp le manda al conector un aviso firmado a `/api/crossup/offers` de tu
+   deploy.
+3. El conector crea (o cambia, o saca) el descuento en Shopify y contesta con
+   su id. Si no puede, contesta el motivo y el admin muestra el descuento
+   apagado con ese motivo.
+
+| En el admin de CrossUp | En Shopify |
+|---|---|
+| Sugerencia manual con descuento (productos concretos) | «Comprá X y llevate Y»: 1 unidad de un disparador da el % en 1 unidad de un recomendado |
+| Combo con descuento fijo | «Monto en productos»: el % sobre los productos del combo, con un mínimo de unidades igual a la cantidad de productos (2 si se puede armar parcial) |
+| Combo con descuento progresivo | Un «monto en productos» por tramo |
+
+Cada descuento lleva la etiqueta `crossup` y el nombre público de la oferta,
+que Shopify le muestra al comprador. El fin de la vigencia lo pone Shopify
+(`endsAt`).
+
+**Cómo se prende**
+
+1. En tu app de Shopify, sumá el scope `write_discounts` y aprobalo en tu
+   tienda.
+2. En Vercel, `CROSSUP_OFFERS_SECRET` en **Production**: entre 32 y 256
+   caracteres que elegís vos (`openssl rand -hex 32`). Es secreta. Redeploy.
+3. La corrida de cada hora registra en CrossUp a dónde avisarte (el dominio de
+   producción del proyecto) y con qué secreto firmarte. Para no esperarla:
+
+   ```bash
+   export CROSSUP_OFFERS_SECRET=…   # el mismo de Vercel
+   export CROSSUP_OFFERS_URL=https://<tu-proyecto>.vercel.app/api/crossup/offers
+   bun run offers                   # qué pide CrossUp y qué hay en Shopify, sin tocar nada
+   bun run offers -- --apply        # registra la URL y deja Shopify como tiene que estar
+   ```
+
+**Lo que conviene saber**
+
+- **El descuento lo recibe cualquiera que lleve esos productos**, no sólo quien
+  aceptó la recomendación: es un descuento automático de Shopify.
+- **Shopify permite hasta 25 descuentos automáticos activos**, contando los de
+  otras apps. Un combo progresivo usa uno por tramo. Si no entran, el admin lo
+  dice (`provider_limit`).
+- **Shopify cuenta unidades, no productos distintos:** en un combo de 3, tres
+  unidades del mismo producto también califican.
+- **En planes que no son Plus, dos descuentos de producto en la misma línea no
+  se suman:** gana el mejor para el comprador.
+- **La corrida de cada hora es la red:** repone un descuento que alguien borró
+  a mano en Shopify, termina una baja que no llegó y borra los descuentos con
+  la etiqueta `crossup` que ninguna oferta reclama.
+- **La firma vence a los 5 minutos** y se calcula sobre el cuerpo crudo: el
+  receptor no lee nada antes de verificarla.
+
 ## Cómo se ata la venta
 
 El snippet manda el token del carrito de Shopify como `cartId`, sin la parte
@@ -376,6 +437,8 @@ sin su permiso no sale la señal que la ata.
 | `CRON_SECRET` | La que Vercel manda como `Bearer` a los crons, y la que pide `/api/setup` (secreta) | obligatoria en Vercel |
 | `SHOPIFY_WEBHOOKS` | `on` para que la corrida de cada hora mantenga los avisos de Shopify | apagado |
 | `SHOPIFY_WEBHOOK_URL` | La URL del receptor, si no es la de producción de Vercel | `https://<dominio de producción>/api/webhooks/shopify` |
+| `CROSSUP_OFFERS_SECRET` | Con qué te firma CrossUp los avisos de descuento: prende los descuentos (secreta) | apagado |
+| `CROSSUP_OFFERS_URL` | La URL del receptor de descuentos, si no es la de producción de Vercel | `https://<dominio de producción>/api/crossup/offers` |
 
 ## Lo que manda
 
@@ -394,7 +457,7 @@ sin su permiso no sale la señal que la ata.
 
 ```bash
 bun run check          # Biome, tsc y los tests
-bun run build:vercel   # arma .vercel/output: las dos corridas y sus crons, la carga inicial y el receptor de webhooks
+bun run build:vercel   # arma .vercel/output: las dos corridas y sus crons, la carga inicial y los receptores de webhooks y de descuentos
 ```
 
 ## In English

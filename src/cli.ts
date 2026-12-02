@@ -1,6 +1,7 @@
 import { changes } from "./commands/changes";
 import { initial, parseParts } from "./commands/initial";
 import { inspect } from "./commands/inspect";
+import { offers } from "./commands/offers";
 import { orders } from "./commands/orders";
 import { snapshot } from "./commands/snapshot";
 import { webhooks } from "./commands/webhooks";
@@ -18,6 +19,8 @@ const USAGE = `crossup-shopify-connector — tu tienda Shopify → CrossUp
                                                 productos que cambiaron desde esa hora (UTC)
   bun run src/cli.ts webhooks [--url=https://…] [--apply | --remove]
                                                 los avisos de Shopify: en seco muestra el plan
+  bun run src/cli.ts offers [--apply]           los descuentos de CrossUp: en seco muestra el
+                                                estado; con --apply registra y repone
 
 Sin --send no se manda nada a SalesPilot; sin --apply no se toca nada en Shopify.`;
 
@@ -76,6 +79,9 @@ async function main(): Promise<void> {
         remove: flags.remove === true,
         url: typeof flags.url === "string" ? flags.url : undefined,
       });
+      break;
+    case "offers":
+      await offers(deps, { apply: flags.apply === true });
       break;
     default:
       throw new Error(`Comando desconocido: ${command}\n\n${USAGE}`);
