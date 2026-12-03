@@ -19,6 +19,10 @@ import type { OfferDiscount, OfferDiscountEvent, OfferDiscountTier, OfferKind } 
  * - `bundle` → un «monto en productos»: el % sobre los productos del combo con
  *   un mínimo de unidades entre ellos. Un automático va uno por tramo; un
  *   código lleva el tramo que alcanzó el comprador.
+ * - `volume` (ADR 0032, sólo código) → el pack que tomó el comprador, sobre el
+ *   producto del canje: con porcentaje, un «monto en productos» desde N
+ *   unidades; con «pagá M», un «Comprá X y llevate Y» del mismo producto
+ *   (comprá M, llevate N − M gratis), una vez por pedido.
  *
  * Los automáticos van con la etiqueta `crossup`, y los códigos con
  * `crossup-code`; los dos, con una por oferta. Combinan con los descuentos de
@@ -92,8 +96,8 @@ export function tierFor(
   return chosen;
 }
 
-function fraction(percentage: number): number {
-  return Math.round((percentage / 100) * 10_000) / 10_000;
+function fraction(percentage: number | undefined): number {
+  return Math.round(((percentage ?? 0) / 100) * 10_000) / 10_000;
 }
 
 function title(event: OfferDiscountEvent): string {
@@ -156,6 +160,9 @@ export function basicInputs(event: OfferDiscountEvent, now: Date): Record<string
       "Un combo necesita al menos dos productos y un tramo.",
     );
   }
+  if (tiers.some((tier) => !tier.percentage || tier.pay_quantity)) {
+    throw new OfferError("unsupported_discount", "Cada tramo de un combo necesita su porcentaje.");
+  }
   return tiers.map((tier) => ({
     title:
       tiers.length > 1
@@ -214,7 +221,7 @@ export function codeBasicInput(
   const discount = event.discount as OfferDiscount;
   const products = (discount.product_ids ?? []).map(productGid);
   const tier = tierFor(discount.tiers ?? [], event.code_request?.quantity);
-  if (products.length < 2 || !tier) {
+  if (products.length < 2 || !tier?.percentage) {
     throw new OfferError(
       "unsupported_discount",
       "Un combo necesita al menos dos productos y un tramo.",
@@ -226,6 +233,94 @@ export function codeBasicInput(
     customerGets: {
       value: { percentage: fraction(tier.percentage) },
       items: { products: { productsToAdd: products } },
+    },
+  };
+}
+
+/**
+ * Revisa los packs de un volumen sin crear nada: de 2 unidades o más, sin
+ * repetir, y cada uno con porcentaje o con cuántas se pagan (menos que las del
+ * pack), no los dos. Tira si algo no tiene forma.
+ */
+export function volumeTiers(discount: OfferDiscount): OfferDiscountTier[] {
+  const tiers = [...(discount.tiers ?? [])].sort((a, b) => a.min_quantity - b.min_quantity);
+  const products = discount.product_ids ?? [];
+  const valid =
+    products.length > 0 &&
+    tiers.length > 0 &&
+    tiers.every(
+      (tier, index) =>
+        Number.isInteger(tier.min_quantity) &&
+        tier.min_quantity >= 2 &&
+        tier.min_quantity !== tiers[index - 1]?.min_quantity &&
+        (tier.pay_quantity
+          ? !tier.percentage &&
+            Number.isInteger(tier.pay_quantity) &&
+            tier.pay_quantity >= 1 &&
+            tier.pay_quantity < tier.min_quantity
+          : !!tier.percentage && tier.percentage > 0 && tier.percentage <= 100),
+    );
+  if (!valid) {
+    throw new OfferError(
+      "unsupported_discount",
+      "Un volumen necesita productos y packs de 2 o más unidades con porcentaje o con cuántas se pagan.",
+    );
+  }
+  for (const product of products) productGid(product);
+  return tiers;
+}
+
+/**
+ * El código de un pack de volumen (ADR 0032): el pack de `quantity` unidades
+ * sobre el producto del canje. Con porcentaje, un `DiscountCodeBasic` desde N
+ * unidades; con «pagá M», un `DiscountCodeBxgy` del mismo producto (comprá M,
+ * llevate N − M gratis), una vez por pedido.
+ */
+export function codeVolumeInput(
+  event: OfferDiscountEvent,
+  now: Date,
+  code: string,
+): { mutation: "basic" | "bxgy"; input: Record<string, unknown> } {
+  const discount = event.discount as OfferDiscount;
+  const tiers = volumeTiers(discount);
+  const product = event.code_request?.product_id ?? "";
+  if (!(discount.product_ids ?? []).includes(product)) {
+    throw new OfferError("product_not_found", "El producto del pack no está en la campaña.");
+  }
+  const quantity = event.code_request?.quantity;
+  const tier = tiers.find((candidate) => candidate.min_quantity === quantity);
+  if (!tier) {
+    throw new OfferError(
+      "unsupported_discount",
+      `La campaña no tiene un pack de ${quantity} unidades.`,
+    );
+  }
+  const items = { products: { productsToAdd: [productGid(product)] } };
+  if (tier.pay_quantity) {
+    return {
+      mutation: "bxgy",
+      input: {
+        ...codeCommon(event, now, code),
+        usesPerOrderLimit: 1,
+        customerBuys: { value: { quantity: String(tier.pay_quantity) }, items },
+        customerGets: {
+          value: {
+            discountOnQuantity: {
+              quantity: String(tier.min_quantity - tier.pay_quantity),
+              effect: { percentage: 1 },
+            },
+          },
+          items,
+        },
+      },
+    };
+  }
+  return {
+    mutation: "basic",
+    input: {
+      ...codeCommon(event, now, code),
+      minimumRequirement: { quantity: { greaterThanOrEqualToQuantity: String(tier.min_quantity) } },
+      customerGets: { value: { percentage: fraction(tier.percentage) }, items },
     },
   };
 }
@@ -553,6 +648,7 @@ export async function validateOfferDiscount(
   if (!discount) throw new OfferError("invalid_event", "Un upsert necesita su discount.");
   // Los mismos armados que el modo automático: tiran si falta algo.
   if (discount.type === "buy_x_get_y") bxgyInput(event, now);
+  else if (discount.type === "volume") volumeTiers(discount);
   else basicInputs(event, now);
   const scopes = await run<{
     currentAppInstallation: { accessScopes: Array<{ handle: string }> } | null;
@@ -633,16 +729,22 @@ export async function issueOfferCode(
   }
   for (let attempt = 0; attempt < CODE_ATTEMPTS; attempt++) {
     const code = nextCode();
+    const { mutation, input } =
+      discount.type === "volume"
+        ? codeVolumeInput(event, now, code)
+        : discount.type === "buy_x_get_y"
+          ? { mutation: "bxgy" as const, input: codeBxgyInput(event, now, code) }
+          : { mutation: "basic" as const, input: codeBasicInput(event, now, code) };
     const data =
-      discount.type === "buy_x_get_y"
+      mutation === "bxgy"
         ? (
             await run<{ discountCodeBxgyCreate: CodeCreatePayload }>(admin, CODE_BXGY_CREATE, {
-              input: codeBxgyInput(event, now, code),
+              input,
             })
           ).discountCodeBxgyCreate
         : (
             await run<{ discountCodeBasicCreate: CodeCreatePayload }>(admin, CODE_BASIC_CREATE, {
-              input: codeBasicInput(event, now, code),
+              input,
             })
           ).discountCodeBasicCreate;
     if (data.codeDiscountNode && data.userErrors.length === 0) {

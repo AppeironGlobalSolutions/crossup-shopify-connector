@@ -380,6 +380,13 @@ quien toma la oferta**, como en Tiendanube (ADR 0031 de SalesPilot):
 | Sugerencia manual con descuento (productos concretos) | «Comprá X y llevate Y»: 1 unidad de un disparador da el % en 1 unidad de un recomendado |
 | Combo con descuento fijo | «Monto en productos»: el % sobre los productos del combo, con un mínimo de unidades igual a la cantidad de productos (2 si se puede armar parcial) |
 | Combo con descuento progresivo | «Monto en productos» con el tramo que alcanzó el comprador al tomarlo |
+| Promo por cantidad, pack con porcentaje (ADR 0032) | «Monto en productos» sobre el producto del pack, desde las unidades del pack |
+| Promo por cantidad, «llevá 3, pagá 2» (ADR 0032) | «Comprá X y llevate Y» del mismo producto: comprá 2 y llevate 1 gratis, una vez por pedido |
+
+Una promo por cantidad va siempre en modo `code`, aunque el conector esté en
+`automatic`: el código es del producto de la ficha donde el comprador tomó el
+pack. El pack combinado entre varios productos y el alcance por categorías no
+se pueden encender en una tienda custom.
 
 El código:
 
@@ -388,7 +395,8 @@ El código:
 - vence a las 6 horas, o antes si la oferta termina antes.
 
 Lleva las etiquetas `crossup-code` y `crossup-offer-<tipo>-<id>`. Un carrito
-tiene un código por oferta: si lo vuelve a pedir, CrossUp devuelve el mismo.
+tiene un código por oferta (y por producto, en una promo por cantidad): si lo
+vuelve a pedir, CrossUp devuelve el mismo.
 
 **El modo de antes, `automatic`** (`CROSSUP_OFFERS_MODE=automatic`): el
 descuento se crea al guardar como un descuento automático de Shopify, con la

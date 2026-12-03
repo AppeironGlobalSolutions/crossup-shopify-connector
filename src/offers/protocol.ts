@@ -11,11 +11,17 @@ import { createHmac, timingSafeEqual } from "node:crypto";
  * motivo y CrossUp apaga el descuento en el panel.
  */
 
-export type OfferKind = "suggestion" | "bundle";
+export type OfferKind = "suggestion" | "bundle" | "volume";
 
+/**
+ * Un tramo. En un combo, desde `min_quantity` unidades entre sus productos,
+ * `percentage`. En un volumen (ADR 0032), un pack de `min_quantity` unidades de
+ * un producto con `percentage` o pagando `pay_quantity` de ellas.
+ */
 export interface OfferDiscountTier {
   min_quantity: number;
-  percentage: number;
+  percentage?: number;
+  pay_quantity?: number;
 }
 
 /**
@@ -26,9 +32,11 @@ export interface OfferDiscountTier {
  *   `buy_product_ids` (una sugerencia manual).
  * - `bundle`: el mejor tramo que alcance el carrito sobre `product_ids` (un
  *   combo).
+ * - `volume`: packs de un producto (una campaña por volumen, ADR 0032). Sólo
+ *   en modo `code`: el código es del producto del canje.
  */
 export interface OfferDiscount {
-  type: "buy_x_get_y" | "bundle";
+  type: "buy_x_get_y" | "bundle" | "volume";
   percentage?: number;
   buy_product_ids?: string[];
   get_product_ids?: string[];
@@ -56,10 +64,12 @@ export type OfferEventName =
 
 /** Lo que pide CrossUp en un `offer_discount.code`. */
 export interface OfferCodeRequest {
-  /** Cuántas unidades de la oferta sumó el comprador: elige el tramo de un combo. */
+  /** Cuántas unidades de la oferta sumó el comprador: elige el tramo de un combo o el pack de un volumen. */
   quantity?: number;
   /** Hasta cuándo vale el código (RFC 3339). */
   expires_at: string;
+  /** Sólo en un volumen: el producto del pack. El código es de ese producto. */
+  product_id?: string;
 }
 
 export interface OfferDiscountEvent {
@@ -119,7 +129,8 @@ export function verifySignature(
   return expected.length === actual.length && timingSafeEqual(expected, actual);
 }
 
-const KINDS = new Set(["suggestion", "bundle"]);
+const KINDS = new Set(["suggestion", "bundle", "volume"]);
+const DISCOUNT_TYPES = new Set(["buy_x_get_y", "bundle", "volume"]);
 const EVENTS = new Set<string>([
   "offer_discount.upsert",
   "offer_discount.remove",
@@ -146,7 +157,7 @@ export function parseEvent(raw: unknown): OfferDiscountEvent | string {
   }
   if (event.event === "offer_discount.upsert" || event.event === "offer_discount.code") {
     const discount = event.discount;
-    if (!discount || (discount.type !== "buy_x_get_y" && discount.type !== "bundle")) {
+    if (!discount || !DISCOUNT_TYPES.has(discount.type)) {
       return event.event === "offer_discount.upsert"
         ? "un upsert necesita su discount"
         : "un code necesita su discount";
@@ -168,6 +179,12 @@ export function parseEvent(raw: unknown): OfferDiscountEvent | string {
         request.quantity > MAX_CODE_QUANTITY)
     ) {
       return "code_request.quantity mal formado";
+    }
+    if (
+      event.offer.kind === "volume" &&
+      (typeof request.product_id !== "string" || !/^\d{1,20}$/.test(request.product_id))
+    ) {
+      return "un code de volumen necesita code_request.product_id";
     }
   }
   return event as OfferDiscountEvent;
