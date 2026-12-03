@@ -84,7 +84,9 @@ export async function handleOfferRequest(
   if (parsed.connection_id !== deps.connectionId) {
     return failure(new OfferError("invalid_event", "El aviso es de otra conexión."));
   }
-  const mode = deps.mode ?? "code";
+  // Un volumen va siempre con código (ADR 0032): uno automático lo recibiría
+  // cualquier carrito con esas unidades.
+  const mode = parsed.offer.kind === "volume" ? "code" : (deps.mode ?? "code");
   try {
     if (parsed.event === "offer_discount.remove") {
       // Lo automático por sus ids y los códigos que sigan vivos por la

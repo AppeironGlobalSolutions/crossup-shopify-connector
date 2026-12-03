@@ -9,6 +9,7 @@ import {
   bxgyInput,
   codeBasicInput,
   codeGid,
+  codeVolumeInput,
   newOfferCode,
   productGid,
   tierFor,
@@ -848,6 +849,115 @@ describe("el modo code (ADR 0031)", () => {
     ).toEqual(["gid://shopify/DiscountCodeNode/70"]);
     expect(codeGid("gid://shopify/DiscountNode/70")).toBe("gid://shopify/DiscountCodeNode/70");
     expect(describeSummary(summary)).toContain("1 pasados a código");
+  });
+});
+
+describe("el volumen (ADR 0032)", () => {
+  function volumeEvent(overrides: Partial<OfferDiscountEvent> = {}): OfferDiscountEvent {
+    return suggestionEvent({
+      offer: { kind: "volume", id: "6b0f00000000000000000abc", title: "Llevá más, pagá menos" },
+      discount: {
+        type: "volume",
+        product_ids: ["555"],
+        tiers: [
+          { min_quantity: 3, pay_quantity: 2 },
+          { min_quantity: 2, percentage: 10 },
+        ],
+      },
+      ...overrides,
+    });
+  }
+  function volumeCode(quantity: number, product = "555"): OfferDiscountEvent {
+    return volumeEvent({
+      event: "offer_discount.code",
+      code_request: { quantity, expires_at: "2026-12-02T03:00:00Z", product_id: product },
+    });
+  }
+
+  test("un código de volumen pide el producto del pack", () => {
+    const withoutProduct = volumeEvent({
+      event: "offer_discount.code",
+      code_request: { quantity: 2, expires_at: "2026-12-02T03:00:00Z" },
+    });
+    expect(parseEvent(withoutProduct)).toBe("un code de volumen necesita code_request.product_id");
+    expect(typeof parseEvent(volumeCode(2))).toBe("object");
+  });
+
+  test("un pack con porcentaje es un «monto en productos» sobre ese producto desde N unidades", () => {
+    const { mutation, input } = codeVolumeInput(volumeCode(2), NOW, "CU-ABCDEFGH");
+    expect(mutation).toBe("basic");
+    // biome-ignore lint/suspicious/noExplicitAny: el input de Shopify es JSON libre y el test lo recorre.
+    const basic = input as Record<string, any>;
+    expect(basic.usageLimit).toBe(1);
+    expect(basic.tags).toEqual(["crossup-code", "crossup-offer-volume-6b0f00000000000000000abc"]);
+    expect(basic.minimumRequirement).toEqual({ quantity: { greaterThanOrEqualToQuantity: "2" } });
+    expect(basic.customerGets).toEqual({
+      value: { percentage: 0.1 },
+      items: { products: { productsToAdd: ["gid://shopify/Product/555"] } },
+    });
+  });
+
+  test("un «llevá 3, pagá 2» es un «comprá 2, llevate 1 gratis» del mismo producto, una vez por pedido", () => {
+    const { mutation, input } = codeVolumeInput(volumeCode(3), NOW, "CU-ABCDEFGH");
+    expect(mutation).toBe("bxgy");
+    // biome-ignore lint/suspicious/noExplicitAny: idem.
+    const bxgy = input as Record<string, any>;
+    const items = { products: { productsToAdd: ["gid://shopify/Product/555"] } };
+    expect(bxgy.usesPerOrderLimit).toBe(1);
+    expect(bxgy.customerBuys).toEqual({ value: { quantity: "2" }, items });
+    expect(bxgy.customerGets).toEqual({
+      value: { discountOnQuantity: { quantity: "1", effect: { percentage: 1 } } },
+      items,
+    });
+  });
+
+  test("un pack que la campaña no tiene, o un producto de afuera, no crean nada", () => {
+    expect(() => codeVolumeInput(volumeCode(5), NOW, "CU-ABCDEFGH")).toThrow();
+    expect(() => codeVolumeInput(volumeCode(2, "999"), NOW, "CU-ABCDEFGH")).toThrow();
+  });
+
+  test("al guardar valida en modo code aunque el conector esté en automatic", async () => {
+    const { admin, calls } = fakeAdmin(shopify);
+    const response = await handleOfferRequest(signedRequest(volumeEvent()), {
+      admin,
+      ...automaticDeps,
+      now: () => NOW,
+    });
+    expect(response).toEqual({ status: 200, body: { provider_refs: [], mode: "code" } });
+    expect(calls.some((call) => /Create\(/.test(call.query))).toBe(false);
+    expect(calls[1]?.variables).toEqual({ ids: ["gid://shopify/Product/555"] });
+  });
+
+  test("al guardar, un pack sin descuento o que paga todas sus unidades no tiene forma", async () => {
+    for (const tiers of [
+      [{ min_quantity: 3 }],
+      [{ min_quantity: 3, pay_quantity: 3 }],
+      [{ min_quantity: 1, percentage: 10 }],
+    ]) {
+      const { admin } = fakeAdmin(shopify);
+      const event = volumeEvent();
+      event.discount = { type: "volume", product_ids: ["555"], tiers };
+      const response = await handleOfferRequest(signedRequest(event), {
+        admin,
+        ...codeDeps,
+        now: () => NOW,
+      });
+      expect(response.status).toBe(422);
+      expect(response.body.code).toBe("unsupported_discount");
+    }
+  });
+
+  test("al canjear un pack crea su código y contesta código e id", async () => {
+    const { admin, calls } = fakeAdmin(shopify);
+    const response = await handleOfferRequest(signedRequest(volumeCode(3)), {
+      admin,
+      ...codeDeps,
+      now: () => NOW,
+    });
+    expect(response.status).toBe(200);
+    expect(response.body.code).toMatch(/^CU-[A-HJ-NP-Z2-9]{8}$/);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.query).toContain("discountCodeBxgyCreate");
   });
 });
 
