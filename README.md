@@ -150,6 +150,7 @@ curl -X POST -H "Authorization: Bearer $CRON_SECRET" \
 ```
 
 Opcionales: `title`, `button`, `limit`, `after_add`, `mode`, `badge`,
+`badge_logo` (un logo en lugar del texto de `badge`, para una vista previa),
 `base_url` y `sdk_url`. El snippet carga `@crossup/storefront` desde jsDelivr e
 inserta los textos como texto, nunca como HTML.
 
