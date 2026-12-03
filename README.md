@@ -179,7 +179,9 @@ En `theme.liquid`, antes de `</body>`:
 ```
 
 - **Ficha (`pdp`):** una lista en la caja de compra («¡No te lo pierdas!»), con
-  «Ver N más». Si el producto tiene variantes, el «+» deja elegir.
+  «Ver N más». Si el producto tiene variantes, el «+» deja elegir. Si el producto
+  tiene una promo por cantidad, arriba de los botones de compra van sus packs. Ver
+  [Promos por cantidad](#promos-por-cantidad).
 - **Al agregar (`cart`):** un popup con lo que sumó y tarjetas con variantes y
   cantidad. El carrito lateral del tema espera y se abre al cerrarlo.
 - **Carrito (`carousel`):** en el carrito lateral, en el lugar de sus
@@ -234,6 +236,31 @@ un popup con los productos. Si la ficha o el popup reciben un combo de CrossUp
   tienen prioridad. Si no vienen, `combo_title`, `combo_popup_title` y
   `combo_button`. También `combo_label` («Combo sugerido») y `combo_close`
   («No, gracias»).
+
+### Promos por cantidad
+
+Si la tienda tiene una promo por cantidad en el panel de CrossUp («llevá 3,
+pagá 2», «llevá 2 con 10 %») y Shopify la aplica, la ficha de ese producto
+muestra sus packs arriba de los botones de compra (ADR 0032):
+
+- **Las filas:** la unidad suelta y un pack por tramo, con el total, el precio de
+  antes tachado y cuánto se ahorra. El pack que la tienda marcó como recomendado
+  viene elegido.
+- **Los montos** salen del precio de la variante elegida en el formulario del
+  tema, con la regla del tramo: el porcentaje sobre cada unidad, o las unidades
+  que se pagan. Si el comprador cambia la variante, cambian.
+- **El botón** agrega las unidades del pack de esa variante. Si el pack tiene
+  descuento, el snippet pide un código de un solo uso para ese carrito y ese
+  producto y lo suma a los códigos que ya tenga. Si el canje falla, lo agregado
+  queda igual, sin descuento.
+- **Gana el combo:** si la ficha tiene un combo, la promo no se muestra, como en
+  Tiendanube. Sin combo, la promo y la lista de la ficha conviven.
+- **Sólo en modo `code`:** una promo que la tienda no aplica no se muestra.
+- **Dónde va:** `volume_anchor` (por defecto, el mismo lugar que la lista de la
+  ficha) y `volume_position` (`afterbegin`, arriba de todo lo que hay ahí). El
+  título y la bajada salen del panel; si no vienen, `volume_title` («Llevá más,
+  pagá menos»).
+- **Sin señales todavía:** agregar un pack no manda `add_to_cart`.
 
 ### Combos de la home
 

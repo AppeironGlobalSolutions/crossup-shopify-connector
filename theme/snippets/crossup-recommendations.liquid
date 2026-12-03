@@ -12,6 +12,9 @@
   - key: tu clave de storefront (spk_…). Es pública: puede ir en el tema.
   - connection: tu cn_….
   Dónde va cada uno. Los valores por defecto son los del tema Hyper:
+  - volume_anchor, volume_position y volume_title: la promo por cantidad de la ficha (por
+    defecto, el mismo lugar que pdp_anchor, 'afterbegin' —arriba de los botones de compra— y
+    «Llevá más, pagá menos»). Sale sólo si la tienda la aplica, y no sale si la ficha tiene combo;
   - pdp_anchor y pdp_position: la lista de la ficha (por defecto, '.product__block--buy_buttons'
     y 'beforeend', al final de los botones de compra). Sin pdp_anchor, va donde está el snippet;
   - drawer: el carrito lateral del tema (por defecto, 'cart-drawer');
@@ -94,6 +97,9 @@
   assign cu_pdp_title = pdp_title | default: '¡No te lo pierdas!'
   assign cu_pdp_anchor = pdp_anchor | default: '.product__block--buy_buttons'
   assign cu_pdp_position = pdp_position | default: 'beforeend'
+  assign cu_volume_anchor = volume_anchor | default: cu_pdp_anchor
+  assign cu_volume_position = volume_position | default: 'afterbegin'
+  assign cu_volume_title = volume_title | default: 'Llevá más, pagá menos'
   assign cu_popup_title = popup_title | default: 'Completá tu compra'
   assign cu_popup_button = popup_button | default: 'Lo quiero'
   assign cu_popup_close = popup_close | default: 'Seguir comprando'
@@ -142,6 +148,9 @@
   data-pdp-title="{{ cu_pdp_title | escape }}"
   data-pdp-anchor="{{ cu_pdp_anchor | escape }}"
   data-pdp-position="{{ cu_pdp_position | escape }}"
+  data-volume-anchor="{{ cu_volume_anchor | escape }}"
+  data-volume-position="{{ cu_volume_position | escape }}"
+  data-volume-title="{{ cu_volume_title | escape }}"
   data-popup-title="{{ cu_popup_title | escape }}"
   data-popup-button="{{ cu_popup_button | escape }}"
   data-popup-close="{{ cu_popup_close | escape }}"
@@ -354,6 +363,27 @@
   .cu-hcard__price:empty { display: none; }
   .cu-hcard__off { position: absolute; top: 12px; left: 12px; z-index: 1; padding: 4px 10px; border-radius: 999px; background: var(--cu-btn-bg); color: var(--cu-btn-fg); font-size: 12px; font-weight: 700; line-height: 1.3; letter-spacing: 0.02em; text-transform: none; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18); }
   .cu-hcard__off[hidden] { display: none !important; }
+
+  /* Promo por cantidad (ADR 0032): los packs del producto de la ficha, uno por fila, con su total. */
+  .cu-volume { display: grid; gap: 10px; margin: 16px 0; }
+  .cu-volume__head { display: grid; gap: 2px; }
+  .cu-volume__title { margin: 0; font-size: 1.05em; font-weight: 700; line-height: 1.3; color: var(--cu-heading, var(--cu-fg)); }
+  .cu-volume__subtitle { margin: 0; font-size: 0.88em; color: var(--cu-muted); }
+  .cu-vrows { display: grid; gap: 8px; }
+  .cu-vrow { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 14px !important; border: 1px solid var(--cu-border); border-radius: var(--cu-radius); background: var(--cu-bg); color: var(--cu-fg); text-align: left; white-space: normal; cursor: pointer; }
+  .cu-vrow.is-on { border-color: var(--cu-btn-bg); box-shadow: inset 0 0 0 1px var(--cu-btn-bg); }
+  .cu-vrow:disabled { cursor: default; }
+  .cu-vrow__dot { flex: none; width: 18px; height: 18px; border: 2px solid var(--cu-border); border-radius: 50%; }
+  .cu-vrow.is-on .cu-vrow__dot { border-color: var(--cu-btn-bg); background: radial-gradient(circle, var(--cu-btn-bg) 0 4px, transparent 4.5px); }
+  .cu-vrow__text { display: flex; flex: 1; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
+  .cu-vrow__label { font-weight: 600; }
+  .cu-vrow__tag { padding: 2px 8px; border-radius: 999px; background: var(--cu-btn-bg); color: var(--cu-btn-fg); font-size: 11px; font-weight: 700; line-height: 1.4; }
+  .cu-vrow__save { flex-basis: 100%; font-size: 0.82em; font-weight: 600; color: #047857; }
+  .cu-vrow__price { display: grid; flex: none; justify-items: end; font-weight: 600; }
+  .cu-vrow__price s { font-size: 0.82em; font-weight: 400; color: var(--cu-muted); }
+  .cu-volume__note { margin: 0; font-size: 0.85em; color: var(--cu-muted); }
+  .cu-volume__note:empty { display: none; }
+  .cu-volume__note.is-error { color: #b91c1c; }
 
   /* Ficha: la tarjeta del combo, con su imagen, «Combo sugerido · N productos» y el total. */
   .cu-trigger { display: block; width: 100%; padding: 0; overflow: hidden; border: 1px solid var(--cu-border); border-radius: var(--cu-radius); background: var(--cu-bg); color: var(--cu-fg); text-align: left; cursor: pointer; }
@@ -781,10 +811,20 @@
       if (offer.type === "buy_x_get_y") {
         if (itemPercent(decision, result, state.cart.items.map((line) => line.product_id)) <= 0) return false;
       } else if (offer.type !== "bundle") return false;
+      return redeem(decision, { quantity });
+    };
+    // El pack de la promo por cantidad de la ficha (ADR 0032): se canjea con `offer_kind: volume` y las
+    // unidades del pack, y el código es de ese producto.
+    const takeVolume = async (decision, quantity) => {
+      if (decision?.volume?.mode !== "code" || !decision?.decision_id || !cfg.key || !cfg.connection) return false;
+      if (!(Number(quantity) >= 2)) return false;
+      return redeem(decision, { quantity, offerKind: "volume" });
+    };
+    const redeem = async (decision, { quantity, offerKind } = {}) => {
       if (!state.cart.token) state.cart = await readCart();
       const cartId = state.cart.token;
       if (!cartId) return false;
-      const once = `${decision.decision_id}:${cartId}`;
+      const once = `${decision.decision_id}:${offerKind || "offer"}:${cartId}`;
       if (redeemed.has(once)) return false;
       redeemed.add(once);
       const controller = typeof AbortController === "function" ? new AbortController() : null;
@@ -799,6 +839,7 @@
             decision_id: decision.decision_id,
             cart_id: cartId,
             ...(Number(quantity) > 0 ? { quantity: Number(quantity) } : {}),
+            ...(offerKind ? { offer_kind: offerKind } : {}),
           }),
           ...(controller ? { signal: controller.signal } : {}),
         });
@@ -817,7 +858,7 @@
         clearTimeout(timer);
       }
     };
-    return { consent, state, crossup, signals, resolveItem, canonicalCart, decide, takeOffer };
+    return { consent, state, crossup, signals, resolveItem, canonicalCart, decide, takeOffer, takeVolume };
   };
 
   // ───────────────────────── Los momentos ─────────────────────────
@@ -1168,7 +1209,7 @@
     const once = homeHere ? "__crossupHomeHere" : "__crossupMoments";
     if (window[once]) return;
     window[once] = true;
-    const { consent, state, crossup, signals, resolveItem, canonicalCart, decide, takeOffer } = await boot();
+    const { consent, state, crossup, signals, resolveItem, canonicalCart, decide, takeOffer, takeVolume } = await boot();
     const placement = (name) => `${cfg.placement || "shopify"}-${name}`;
 
     // Quién escucha los cambios del carrito: cada momento saca lo que ya está adentro.
@@ -2045,6 +2086,131 @@
 
     // ── pdp: en la caja de compra de la ficha, la lista o, si es un combo, el combo. ──
     const pdpPosition = ["beforebegin", "afterbegin", "beforeend", "afterend"].includes(cfg.pdpPosition) ? cfg.pdpPosition : "beforeend";
+    // ── Promo por cantidad (ADR 0032 de SalesPilot): en la ficha, packs de más unidades del producto con
+    // su descuento. El comprador elige un pack, se agregan esas unidades de la variante elegida en el
+    // tema y, si el pack tiene descuento, se canjea un código de un solo uso para su carrito. Los montos
+    // salen del precio de esa variante con la regla del tramo. Gana el combo: con combo, no se muestra. ──
+    const volumePosition = ["beforebegin", "afterbegin", "beforeend", "afterend"].includes(cfg.volumePosition) ? cfg.volumePosition : "afterbegin";
+    const volumeOf = (decision) => {
+      const volume = decision?.volume;
+      if (!volume || volume.mode !== "code" || !Array.isArray(volume.tiers)) return null;
+      if (cfg.productId && String(volume.product_id) !== String(cfg.productId)) return null;
+      const tiers = volume.tiers.filter((tier) => {
+        const quantity = Number(tier?.quantity);
+        return Number.isInteger(quantity) && quantity >= 1 && (quantity === 1 || Number(tier.percentage) > 0 || Number(tier.pay_quantity) > 0);
+      });
+      return tiers.some((tier) => Number(tier.quantity) > 1) ? { ...volume, tiers } : null;
+    };
+    // Lo que se paga por un pack con el precio de la unidad: con porcentaje, sobre cada unidad; con
+    // «pagá M», M unidades.
+    const packTotal = (unit, tier) => {
+      const regular = unit * Number(tier.quantity);
+      if (Number(tier.pay_quantity) > 0) return { now: unit * Number(tier.pay_quantity), before: regular };
+      if (Number(tier.percentage) > 0) return { now: regular * (1 - Number(tier.percentage) / 100), before: regular };
+      return { now: regular, before: regular };
+    };
+    const tierLabel = (tier) => {
+      if (tier.label) return String(tier.label);
+      const quantity = Number(tier.quantity);
+      if (quantity === 1) return "1 unidad";
+      if (Number(tier.pay_quantity) > 0) return `Llevá ${quantity}, pagá ${tier.pay_quantity}`;
+      return `Llevá ${quantity} con ${Math.round(Number(tier.percentage))}% off`;
+    };
+    const pdpVolume = async ({ decision }) => {
+      const volume = volumeOf(decision);
+      const shooter = decision?.context?.shooter?.product;
+      if (!volume || !shooter) return;
+      const anchor = cfg.volumeAnchor || cfg.pdpAnchor;
+      const host = anchor ? await waitFor(() => document.querySelector(anchor), 6000) : null;
+      const scope = host?.closest(".shopify-section, section, form") || document;
+      const title = volume.title || cfg.volumeTitle || "Llevá más, pagá menos";
+      const section = h("section", {
+        class: "cu-ui cu-volume",
+        "data-crossup-moment": "volume",
+        "data-crossup-decision": decision.decision_id,
+        "aria-label": title,
+      });
+      const list = h("div", { class: "cu-vrows", role: "radiogroup", "aria-label": title });
+      const cta = h("button", { type: "button", class: "cu-btn cu-btn--block cu-volume__cta" });
+      const note = h("p", { class: "cu-volume__note", role: "status" });
+      const highlighted = volume.tiers.findIndex((tier) => tier.highlighted);
+      let chosen = highlighted >= 0 ? highlighted : 0;
+      let busy = false;
+      // La variante elegida en el formulario del tema y si hoy se puede comprar.
+      const current = () => {
+        const sellable = purchasable({ product: shooter });
+        const fromTheme = themeVariant(scope);
+        const variant = (shooter.variants ?? []).find((option) => option.external_id === fromTheme) ?? sellable[0];
+        return { variant, available: Boolean(variant) && sellable.includes(variant) };
+      };
+      const paint = () => {
+        const { variant, available } = current();
+        const price = variant ? priceOf(variant) : null;
+        const unit = Number(price?.amount);
+        const amount = (value) => money({ amount: value.toFixed(2), currency: price.currency });
+        list.replaceChildren(...volume.tiers.map((tier, index) => {
+          const totals = unit > 0 ? packTotal(unit, tier) : null;
+          const saving = totals ? totals.before - totals.now : 0;
+          const on = index === chosen;
+          const row = h("button", { type: "button", class: `cu-vrow${on ? " is-on" : ""}`, role: "radio", "aria-checked": String(on), disabled: busy },
+            h("span", { class: "cu-vrow__dot", "aria-hidden": "true" }),
+            h("span", { class: "cu-vrow__text" },
+              h("span", { class: "cu-vrow__label", text: tierLabel(tier) }),
+              tier.highlighted ? h("span", { class: "cu-vrow__tag", text: "Recomendado" }) : null,
+              saving > 0.004 ? h("span", { class: "cu-vrow__save", text: `Ahorrás ${amount(saving)}` }) : null),
+            totals ? h("span", { class: "cu-vrow__price" }, h("span", { text: amount(totals.now) }), saving > 0.004 ? h("s", { text: amount(totals.before) }) : null) : null);
+          row.addEventListener("click", () => {
+            if (busy) return;
+            chosen = index;
+            paint();
+          });
+          return row;
+        }));
+        cta.disabled = busy || !available;
+        cta.replaceChildren(busy ? "Agregando…" : available ? volume.button || "Agregar al carrito" : "Sin stock");
+      };
+      cta.addEventListener("click", async () => {
+        const { variant, available } = current();
+        const quantity = Number(volume.tiers[chosen]?.quantity) || 1;
+        if (busy || !available) return;
+        busy = true;
+        note.classList.remove("is-error");
+        note.textContent = "";
+        paint();
+        try {
+          const parsed = await addLines([{ id: variant.external_id, quantity }]);
+          await added(parsed);
+          // El código va antes de `afterAdd`, que puede llevar a /cart.
+          if (quantity > 1) await takeVolume(decision, quantity);
+          afterAdd(section, { variantId: variant.external_id, quantity });
+        } catch {
+          note.classList.add("is-error");
+          note.textContent = "No se pudo agregar. Probá de nuevo.";
+        } finally {
+          busy = false;
+          paint();
+        }
+      });
+      const head = h("div", { class: "cu-volume__head" },
+        h("h3", { class: "cu-volume__title" }, title, sealAfter()),
+        volume.subtitle ? h("p", { class: "cu-volume__subtitle", text: volume.subtitle }) : null);
+      section.append(head, list, cta, note);
+      paint();
+      // Cambiar la variante en el tema cambia los montos. Hay temas que cambian el campo `id` un rato
+      // después del clic: se vuelve a mirar.
+      let pending = [];
+      const repaint = (event) => {
+        if (!event.target?.closest?.('form[action*="/cart/add"], variant-selects, variant-radios, [class*="variant"], [class*="option"]')) return;
+        pending.forEach(clearTimeout);
+        pending = [setTimeout(paint, 80), setTimeout(paint, 450)];
+      };
+      document.addEventListener("change", repaint, true);
+      document.addEventListener("click", repaint, true);
+      dress(section, host || root.parentElement);
+      if (host) host.insertAdjacentElement(volumePosition, section);
+      else root.after(section);
+    };
+
     const pdpCombo = async ({ decision, contextItemId }) => {
       const host = cfg.pdpAnchor ? await waitFor(() => document.querySelector(cfg.pdpAnchor), 6000) : null;
       const title = presentationOf(decision).title || cfg.comboTitle || "Llevá el combo completo";
@@ -2098,9 +2264,13 @@
       const picked = await decide({ surface: "pdp", placement: placement("pdp"), contextItemId });
       if (!picked) return;
       if (picked.combo) {
+        // Gana el combo, como en Tiendanube: con combo, la promo por cantidad no se muestra.
         if (picked.combo.length > 0) await pdpCombo({ ...picked, contextItemId });
+        else await pdpVolume(picked).catch(() => {});
         return;
       }
+      // Si la promo falla, la lista sale igual.
+      await pdpVolume(picked).catch(() => {});
       if (picked.results.length === 0) return;
       const { decision } = picked;
       const results = picked.results.slice(0, Number(cfg.pdpLimit) || 8);
