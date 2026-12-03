@@ -249,7 +249,8 @@ muestra sus packs arriba de los botones de compra (ADR 0032):
 - **Los montos** salen del precio de la variante elegida en el formulario del
   tema, con la regla del tramo: el porcentaje sobre cada unidad, o las unidades
   que se pagan. Si el comprador cambia la variante, cambian.
-- **El botón** agrega las unidades del pack de esa variante. Si el pack tiene
+- **El botón** dice cuánto se paga por el pack elegido («Agregar al carrito ·
+  $29.500») y agrega sus unidades de esa variante. Si el pack tiene
   descuento, el snippet pide un código de un solo uso para ese carrito y ese
   producto y lo suma a los códigos que ya tenga. Si el canje falla, lo agregado
   queda igual, sin descuento.
