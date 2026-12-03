@@ -335,11 +335,12 @@
   .cu-collage--tall.cu-collage--3 img:first-child { grid-row: auto; grid-column: span 2; }
   .cu-kicker { font-size: 11px; font-weight: 700; letter-spacing: 0.12em; line-height: 1.3; text-transform: uppercase; color: #047857; }
 
-  /* Home: una tarjeta por combo, con su imagen, su nombre y cuántos artículos trae. */
+  /* Home: una tarjeta por combo, con su imagen, su nombre, cuántos artículos trae y el total. Con
+     descuento, el total de antes tachado y el % arriba de la foto. */
   .cu-hstrip { display: grid; grid-auto-flow: column; grid-auto-columns: calc((100% - 3 * 16px) / 4); gap: 16px; }
   .cu-home--simple .cu-hstrip { grid-auto-columns: min(360px, 100%); justify-content: center; }
   .cu-hcard-slot { display: flex; min-width: 0; }
-  .cu-hcard { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; width: 100%; padding: 0; overflow: hidden; border: 1px solid var(--cu-border); border-radius: var(--cu-radius); background: var(--cu-bg); color: var(--cu-fg); text-align: left; cursor: pointer; }
+  .cu-hcard { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; width: 100%; padding: 0; overflow: hidden; white-space: normal; border: 1px solid var(--cu-border); border-radius: var(--cu-radius); background: var(--cu-bg); color: var(--cu-fg); text-align: left; cursor: pointer; }
   /* overflow: con aspect-ratio, el contenido alto estira la caja si no se recorta. */
   .cu-hcard__media { position: relative; display: block; flex: none; aspect-ratio: 4 / 5; min-height: 0; overflow: hidden; }
   .cu-hcard .cu-media > img, .cu-trigger .cu-media img { transition: transform 0.6s ease; }
@@ -349,6 +350,10 @@
   .cu-hcard__caption { display: grid; gap: 2px; padding: 12px 14px 14px; }
   .cu-hcard__name { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-weight: 600; line-height: 1.3; }
   .cu-hcard__count { font-size: 0.85em; color: var(--cu-muted); }
+  .cu-hcard__price { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 6px; margin-top: 4px; font-weight: 600; }
+  .cu-hcard__price:empty { display: none; }
+  .cu-hcard__off { position: absolute; top: 12px; left: 12px; z-index: 1; padding: 4px 10px; border-radius: 999px; background: var(--cu-btn-bg); color: var(--cu-btn-fg); font-size: 12px; font-weight: 700; line-height: 1.3; letter-spacing: 0.02em; text-transform: none; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18); }
+  .cu-hcard__off[hidden] { display: none !important; }
 
   /* Ficha: la tarjeta del combo, con su imagen, «Combo sugerido · N productos» y el total. */
   .cu-trigger { display: block; width: 100%; padding: 0; overflow: hidden; border: 1px solid var(--cu-border); border-radius: var(--cu-radius); background: var(--cu-bg); color: var(--cu-fg); text-align: left; cursor: pointer; }
@@ -1231,6 +1236,9 @@
       const now = offered(sum, pct);
       return now ? [money(now), " ", h("s", { class: "cu-total__before", text: money(sum) })] : [money(sum)];
     };
+    // La variante más barata que se puede comprar: el «desde» de un producto con opciones por elegir.
+    const cheapestVariant = (result) =>
+      purchasable(result).reduce((best, variant) => (!best || Number(priceOf(variant)?.amount) < Number(priceOf(best)?.amount) ? variant : best), null);
     // Lo que se sumaría si se acepta tal cual: lo que no está en el carrito, con su variante.
     const defaultVariants = (members, scope) =>
       members
@@ -1359,6 +1367,7 @@
         return entry;
       });
 
+      const totalLabel = h("span", { text: "Total" });
       const total = h("strong", { class: "cu-cmodal__amount" });
       const count = h("span", { class: "cu-cmodal__count" });
       const cta = h("button", { type: "button", class: "cu-btn cu-btn--block cu-cmodal__cta" });
@@ -1445,11 +1454,16 @@
       const refresh = () => {
         for (const entry of entries) entry.paint();
         const picked = entries.filter((entry) => entry.member.role !== "cart" && entry.selected && entry.variant);
-        const missing = entries.some((entry) => entry.member.role !== "cart" && entry.selected && !entry.variant);
+        const pending = entries.filter((entry) => entry.member.role !== "cart" && entry.selected && !entry.variant);
+        const missing = pending.length > 0;
         const inCart = entries.filter((entry) => entry.member.role === "cart").length;
         const enough = picked.length >= 1 && picked.length + inCart >= 2;
-        total.replaceChildren(...totalNodes(picked.map((entry) => entry.variant), comboPercent(decision, picked.length + inCart)));
-        count.textContent = productsLabel(picked.length);
+        // Lo elegido suma con su variante; lo que todavía pide opciones, con la más barata, y el total
+        // dice «desde». Así el popup no muestra «0 productos» con los productos marcados.
+        const priced = [...picked.map((entry) => entry.variant), ...pending.map((entry) => cheapestVariant(entry.member.result)).filter(Boolean)];
+        totalLabel.textContent = missing ? "Total desde" : "Total";
+        total.replaceChildren(...totalNodes(priced, comboPercent(decision, picked.length + pending.length + inCart)));
+        count.textContent = productsLabel(picked.length + pending.length);
         if (accepted) return;
         cta.disabled = busy || missing || !enough;
         cta.replaceChildren(busy ? "Agregando…" : missing ? "Elegí las variantes" : buttonText);
@@ -1519,7 +1533,7 @@
               presentation.subtitle ? h("p", { class: "cu-cmodal__subtitle", text: presentation.subtitle }) : null),
             h("ul", { class: "cu-looks", role: "list" }, entries.map(row))),
           h("footer", { class: "cu-cmodal__foot" },
-            h("div", { class: "cu-cmodal__total", "aria-live": "polite" }, h("span", { text: "Total" }), total, count),
+            h("div", { class: "cu-cmodal__total", "aria-live": "polite" }, totalLabel, total, count),
             cta, note, skip)));
       const backdrop = h("div", { class: "cu-modal__backdrop" });
       const modal = h("div", { class: "cu-ui cu-modal cu-cmodal", role: "dialog", "aria-modal": "true", "aria-labelledby": titleId, "data-crossup-moment": placement, "data-crossup-combo": "", "data-crossup-decision": decision.decision_id }, backdrop, panel);
@@ -1960,13 +1974,28 @@
         });
       const cards = shown.map(({ decision, members }, index) => {
         const name = presentationOf(decision).title || cfg.comboTitle || "Llevá el combo completo";
+        const off = h("span", { class: "cu-hcard__off", hidden: "" });
+        const count = h("span", { class: "cu-hcard__count" });
+        const price = h("span", { class: "cu-hcard__price" });
+        // El total de lo que se sumaría tal cual y, si la tienda aplica un descuento (ADRs 0030 y 0031),
+        // el de antes tachado y el % del tramo arriba de la foto. Sin descuento no se promete ahorro.
+        const paint = (now) => {
+          const pct = comboPercent(decision, now.length);
+          off.hidden = !(pct > 0);
+          off.textContent = pct > 0 ? `${Math.round(pct)}% off` : "";
+          count.textContent = itemsLabel(now.length);
+          price.replaceChildren(...totalNodes(defaultVariants(now), pct));
+        };
+        paint(members);
         const button = h("button", { type: "button", class: "cu-hcard", "aria-haspopup": "dialog", "aria-label": `Ver el combo: ${name}` },
           h("span", { class: "cu-hcard__media" },
             comboMedia({ decision, members, ratio: "4:5", animated: true }),
+            off,
             h("span", { class: "cu-hcard__bag", "aria-hidden": "true", html: ICONS.bag })),
           h("span", { class: "cu-hcard__caption" },
             h("span", { class: "cu-hcard__name", text: name }),
-            h("span", { class: "cu-hcard__count", text: itemsLabel(members.length) })));
+            count,
+            price));
         const slot = h("li", { class: "cu-hcard-slot", "data-crossup-combo": "", "data-crossup-decision": decision.decision_id }, button);
         button.addEventListener("click", () => {
           openCombo({
@@ -1981,7 +2010,7 @@
           });
         });
         strip.append(slot);
-        return { decision, slot, index };
+        return { decision, slot, index, paint };
       });
       if (carousel) {
         const pager = h("p", { class: "cu-pager", "aria-live": "polite" });
@@ -2001,11 +2030,14 @@
         });
       }
       // Lo que entra al carrito, por el combo o por otro lado: el combo que ya no tiene nada para
-      // sumar sale de la tira.
+      // sumar sale de la tira; el resto pone al día su total y su descuento.
       listeners.add(async () => {
         const items = await canonicalCart();
         for (const card of cards) {
-          if (card.slot.isConnected && comboMembers(card.decision, state.cart, items).length === 0) drop(card.slot);
+          if (!card.slot.isConnected) continue;
+          const now = comboMembers(card.decision, state.cart, items);
+          if (now.length === 0) drop(card.slot);
+          else card.paint(now);
         }
       });
     };
