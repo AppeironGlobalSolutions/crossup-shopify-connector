@@ -62,6 +62,7 @@
     carrito), 'cart' (va al carrito), 'reload' (recarga la página) o 'none' (sólo dispara el
     evento crossup:added);
   - badge: un texto chico al lado del título, para una vista previa;
+  - badge_logo: un logo (URL https) en lugar de ese texto, que queda como texto alternativo;
   - base_url: otra URL de la API, por ejemplo la de pruebas;
   - sdk_url: otra URL de @crossup/storefront, si lo servís vos.
 
@@ -161,6 +162,7 @@
   data-placement="{{ cu_placement | escape }}"
   data-money-format="{{ shop.money_format | strip_html | escape }}"
   data-badge="{{ badge | escape }}"
+  data-badge-logo="{{ badge_logo | escape }}"
   data-base-url="{{ base_url | escape }}"
   data-root="{{ routes.root_url | default: '/' }}"
   data-locale="{{ request.locale.iso_code }}"
@@ -168,7 +170,8 @@
 >
   <h2 class="crossup-recs__title">
     {{- cu_title | escape -}}
-    {%- if badge != blank %} <small class="crossup-recs__badge">{{ badge | escape }}</small>{% endif -%}
+    {%- if badge_logo != blank %} <small class="crossup-recs__badge crossup-recs__badge--logo"><img src="{{ badge_logo | escape }}" alt="{{ badge | default: 'CrossUp' | escape }}" height="16"></small>
+    {%- elsif badge != blank %} <small class="crossup-recs__badge">{{ badge | escape }}</small>{% endif -%}
   </h2>
   <ul class="crossup-recs__list" role="list"></ul>
 </section>
@@ -192,6 +195,8 @@
   .crossup-recs__price s { font-weight: 400; opacity: 0.6; margin-left: 0.4rem; }
   .crossup-recs__add { margin-top: auto; }
   .crossup-recs__badge { font-size: 0.7rem; font-weight: 500; letter-spacing: 0; text-transform: none; padding: 0.15rem 0.5rem; border-radius: 999px; background: #fde68a; color: #78350f; vertical-align: middle; }
+  .crossup-recs__badge--logo { display: inline-flex; align-items: center; padding: 0.25rem 0.55rem; background: #fff; box-shadow: inset 0 0 0 1px rgba(16, 121, 255, 0.25); line-height: 0; }
+  .crossup-recs__badge--logo img { display: block; width: auto; height: 16px; max-width: none; }
 
   /* Los momentos. Los colores, la letra y los botones salen del tema (--cu-*). */
   .cu-ui { font-family: var(--cu-font, inherit); color: var(--cu-fg, inherit); line-height: 1.4; }
@@ -838,6 +843,17 @@
     cart: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true"><path d="M3 4h2l2.4 10.2a1 1 0 0 0 1 .8h8.7a1 1 0 0 0 1-.8L20 8H6.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><circle cx="9.5" cy="19" r="1.4" fill="currentColor"/><circle cx="17" cy="19" r="1.4" fill="currentColor"/></svg>',
   };
   const icon = (name) => h("span", { class: "cu-icon", html: ICONS[name] });
+  // El sello de una vista previa, al lado del título: el logo (badge_logo, sólo https) o el texto (badge).
+  const seal = () => {
+    if (/^https:\/\//.test(cfg.badgeLogo || "")) {
+      return h("small", { class: "crossup-recs__badge crossup-recs__badge--logo" }, h("img", { src: cfg.badgeLogo, alt: cfg.badge || "CrossUp", height: "16", decoding: "async" }));
+    }
+    return cfg.badge ? h("small", { class: "crossup-recs__badge", text: cfg.badge }) : null;
+  };
+  const sealAfter = () => {
+    const node = seal();
+    return node ? [" ", node] : null;
+  };
 
   // Las imágenes del CDN de Shopify, al ancho que se van a mostrar.
   const sized = (url, width) => {
@@ -1499,7 +1515,7 @@
           h("div", { class: "cu-cmodal__scroll" },
             h("figure", { class: "cu-cmodal__hero cu-cmodal__hero--mob" }, comboMedia({ decision, members, ratio: "16:9" })),
             h("header", { class: "cu-cmodal__head" },
-              h("h2", { class: "cu-cmodal__title", id: titleId }, title, cfg.badge ? [" ", h("small", { class: "crossup-recs__badge", text: cfg.badge })] : null),
+              h("h2", { class: "cu-cmodal__title", id: titleId }, title, sealAfter()),
               presentation.subtitle ? h("p", { class: "cu-cmodal__subtitle", text: presentation.subtitle }) : null),
             h("ul", { class: "cu-looks", role: "list" }, entries.map(row))),
           h("footer", { class: "cu-cmodal__foot" },
@@ -1626,7 +1642,7 @@
         h("div", { class: "cu-modal__body" },
           h("h2", { class: "cu-modal__title", id: titleId },
             cfg.popupTitle || "Completá tu compra",
-            cfg.badge ? [" ", h("small", { class: "crossup-recs__badge", text: cfg.badge })] : null),
+            sealAfter()),
           content),
         foot,
       );
@@ -1743,7 +1759,7 @@
         strip.append(li);
       }
       node.append(
-        h("div", { class: "cu-cart__head" }, h("h3", { class: "cu-cart__title", text: title }), cfg.badge ? h("small", { class: "crossup-recs__badge", text: cfg.badge }) : null),
+        h("div", { class: "cu-cart__head" }, h("h3", { class: "cu-cart__title", text: title }), seal()),
         rail(strip, null),
       );
       clicksOf(node, decision, signals, byItem);
@@ -1932,7 +1948,7 @@
         "data-crossup-moment": "home",
         "aria-label": title,
       });
-      const heading = h("h2", { class: "cu-home__title" }, title, cfg.badge ? [" ", h("small", { class: "crossup-recs__badge", text: cfg.badge })] : null);
+      const heading = h("h2", { class: "cu-home__title" }, title, sealAfter());
       const head = h("div", { class: "cu-home__head" }, heading, subtitle ? h("p", { class: "cu-home__subtitle", text: subtitle }) : null);
       const strip = h("ul", { class: carousel ? "cu-track cu-hstrip" : "cu-hstrip", role: "list" });
       // Una tarjeta sale cuando su combo ya no tiene nada para sumar o el comprador lo descartó. Sin
@@ -2021,7 +2037,7 @@
             })),
             h("span", { class: "cu-trigger__text" },
               h("span", { class: "cu-kicker", text: `${cfg.comboLabel || "Combo sugerido"} · ${productsLabel(members.length)}` }),
-              h("span", { class: "cu-trigger__title" }, title, cfg.badge ? [" ", h("small", { class: "crossup-recs__badge", text: cfg.badge })] : null),
+              h("span", { class: "cu-trigger__title" }, title, sealAfter()),
               total ? h("span", { class: "cu-trigger__total" }, `Total ${total}`, comboPct > 0 ? h("span", { class: "cu-trigger__off", text: ` · ${Math.round(comboPct)}% off` }) : null) : null),
             h("span", { class: "cu-trigger__go", "aria-hidden": "true", html: ICONS.next })));
       };
@@ -2102,7 +2118,7 @@
       }
       // El borde y el fondo van alrededor de la lista y del «Ver más».
       section.append(
-        h("h3", { class: "cu-pdp__title" }, cfg.pdpTitle || "¡No te lo pierdas!", cfg.badge ? [" ", h("small", { class: "crossup-recs__badge", text: cfg.badge })] : null),
+        h("h3", { class: "cu-pdp__title" }, cfg.pdpTitle || "¡No te lo pierdas!", sealAfter()),
         h("div", { class: "cu-list" }, list, more),
       );
       relayout();
@@ -2229,12 +2245,8 @@
       }
       show([...slides.values()].map((entry) => entry.slide));
       target.dataset.crossup = "on";
-      if (cfg.badge) {
-        const badge = document.createElement("small");
-        badge.className = "crossup-recs__badge";
-        badge.textContent = cfg.badge;
-        target.querySelector("h2, .section__heading")?.append(" ", badge);
-      }
+      const badge = seal();
+      if (badge) target.querySelector("h2, .section__heading")?.append(" ", badge);
 
       if (track) {
         const seen = new IntersectionObserver((entries) => {
