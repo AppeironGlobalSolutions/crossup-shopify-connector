@@ -242,6 +242,7 @@
   .cu-price s { font-weight: 400; font-size: 0.86em; color: var(--cu-muted); }
   .cu-total__before { font-weight: 400; font-size: 0.86em; color: var(--cu-muted); }
   .cu-trigger__off { font-weight: 600; }
+  .cu-trigger__tiers { font-size: 0.8em; color: var(--cu-muted); }
 
   .cu-chips { display: flex; flex-wrap: wrap; gap: 6px; }
   .cu-chip { display: inline-flex; align-items: center; justify-content: center; min-height: 32px; padding: 0 10px; border: 1px solid var(--cu-border); border-radius: var(--cu-btn-radius); background: transparent; color: var(--cu-fg); font-size: 13px; cursor: pointer; }
@@ -363,6 +364,8 @@
   .cu-hcard__price:empty { display: none; }
   .cu-hcard__off { position: absolute; top: 12px; left: 12px; z-index: 1; padding: 4px 10px; border-radius: 999px; background: var(--cu-btn-bg); color: var(--cu-btn-fg); font-size: 12px; font-weight: 700; line-height: 1.3; letter-spacing: 0.02em; text-transform: none; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18); }
   .cu-hcard__off[hidden] { display: none !important; }
+  .cu-hcard__tiers { margin-top: 2px; font-size: 0.8em; color: var(--cu-muted); }
+  .cu-hcard__tiers:empty { display: none; }
 
   /* Promo por cantidad (ADR 0032): los packs del producto de la ficha, uno por fila, con su total. */
   .cu-volume { display: grid; gap: 10px; margin: 16px 0; }
@@ -444,6 +447,8 @@
   .cu-cmodal__amount { font-size: 1.3em; }
   .cu-cmodal__count { font-size: 0.85em; color: var(--cu-muted); }
   .cu-cmodal__note { margin: 0; font-size: 13px; text-align: center; color: var(--cu-muted); }
+  .cu-cmodal__tiers { margin: 0; font-size: 13px; text-align: center; color: var(--cu-muted); }
+  .cu-cmodal__tiers:empty { display: none; }
   .cu-cmodal__note:empty { display: none; }
   .cu-cmodal__note.is-error { color: #b42318; }
   .cu-cmodal__skip { justify-self: center; padding: 4px 8px; border: 0; background: transparent; color: var(--cu-muted); font-size: 0.9em; text-decoration: underline; cursor: pointer; }
@@ -944,6 +949,25 @@
       .filter((tier) => Number(tier.min_quantity) <= count)
       .reduce((best, tier) => Math.max(best, Number(tier.percentage) || 0), 0);
   };
+  // Los tramos del descuento de un combo que se alcanzan con `count` productos, de menor a mayor. Uno
+  // solo es un descuento fijo; más de uno, escalonado («5% con 2, 15% con 3»).
+  const comboTiers = (decision, count) => {
+    const offer = offerOf(decision);
+    if (offer?.type !== "bundle" || !Array.isArray(offer.tiers)) return [];
+    return offer.tiers
+      .map((tier) => ({ min: Number(tier.min_quantity), pct: Number(tier.percentage) }))
+      .filter((tier) => tier.min >= 1 && tier.min <= count && tier.pct > 0)
+      .sort((a, b) => a.min - b.min);
+  };
+  // Un descuento escalonado dice sus tramos: «5% off con 2 · 15% off con los 3». Uno fijo, nada.
+  const tiersText = (decision, count) => {
+    const tiers = comboTiers(decision, count);
+    if (tiers.length < 2) return "";
+    return tiers.map((tier) => `${Math.round(tier.pct)}% off con ${tier.min === count ? `los ${tier.min}` : tier.min}`).join(" · ");
+  };
+  // La etiqueta del descuento: «10% off» si es fijo, «Hasta 15% off» si es escalonado.
+  const offLabel = (decision, count, pct) =>
+    pct > 0 ? `${comboTiers(decision, count).length > 1 ? "Hasta " : ""}${Math.round(pct)}% off` : "";
   // El % de un recomendado de una sugerencia con descuento: sólo si lo que la dispara es el producto de la
   // ficha o ya está en el carrito, que es cuando Shopify lo aplica.
   const itemPercent = (decision, result, cartProductIds) => {
@@ -1414,6 +1438,9 @@
       const cta = h("button", { type: "button", class: "cu-btn cu-btn--block cu-cmodal__cta" });
       const skip = h("button", { type: "button", class: "cu-cmodal__skip", text: cfg.comboClose || "No, gracias" });
       const note = h("p", { class: "cu-cmodal__note", role: "status" });
+      // Un descuento escalonado dice sus tramos: el total ya sale con el que se alcanza.
+      const tiersNote = tiersText(decision, members.length);
+      const tiers = h("p", { class: "cu-cmodal__tiers", text: tiersNote ? `Más productos, más descuento: ${tiersNote}` : "" });
 
       const row = (entry) => {
         const { result, role } = entry.member;
@@ -1575,7 +1602,7 @@
             h("ul", { class: "cu-looks", role: "list" }, entries.map(row))),
           h("footer", { class: "cu-cmodal__foot" },
             h("div", { class: "cu-cmodal__total", "aria-live": "polite" }, totalLabel, total, count),
-            cta, note, skip)));
+            tiers, cta, note, skip)));
       const backdrop = h("div", { class: "cu-modal__backdrop" });
       const modal = h("div", { class: "cu-ui cu-modal cu-cmodal", role: "dialog", "aria-modal": "true", "aria-labelledby": titleId, "data-crossup-moment": placement, "data-crossup-combo": "", "data-crossup-decision": decision.decision_id }, backdrop, panel);
       dress(modal, themeContext());
@@ -2018,14 +2045,17 @@
         const off = h("span", { class: "cu-hcard__off", hidden: "" });
         const count = h("span", { class: "cu-hcard__count" });
         const price = h("span", { class: "cu-hcard__price" });
+        const tiers = h("span", { class: "cu-hcard__tiers" });
         // El total de lo que se sumaría tal cual y, si la tienda aplica un descuento (ADRs 0030 y 0031),
-        // el de antes tachado y el % del tramo arriba de la foto. Sin descuento no se promete ahorro.
+        // el de antes tachado y el % del tramo arriba de la foto. Sin descuento no se promete ahorro. Uno
+        // escalonado dice «Hasta 15% off» y sus tramos abajo del precio, para no confundirlo con uno fijo.
         const paint = (now) => {
           const pct = comboPercent(decision, now.length);
           off.hidden = !(pct > 0);
-          off.textContent = pct > 0 ? `${Math.round(pct)}% off` : "";
+          off.textContent = offLabel(decision, now.length, pct);
           count.textContent = itemsLabel(now.length);
           price.replaceChildren(...totalNodes(defaultVariants(now), pct));
+          tiers.textContent = tiersText(decision, now.length);
         };
         paint(members);
         const button = h("button", { type: "button", class: "cu-hcard", "aria-haspopup": "dialog", "aria-label": `Ver el combo: ${name}` },
@@ -2036,7 +2066,8 @@
           h("span", { class: "cu-hcard__caption" },
             h("span", { class: "cu-hcard__name", text: name }),
             count,
-            price));
+            price,
+            tiers));
         const slot = h("li", { class: "cu-hcard-slot", "data-crossup-combo": "", "data-crossup-decision": decision.decision_id }, button);
         button.addEventListener("click", () => {
           openCombo({
@@ -2241,7 +2272,8 @@
             h("span", { class: "cu-trigger__text" },
               h("span", { class: "cu-kicker", text: `${cfg.comboLabel || "Combo sugerido"} · ${productsLabel(members.length)}` }),
               h("span", { class: "cu-trigger__title" }, title, sealAfter()),
-              total ? h("span", { class: "cu-trigger__total" }, `Total ${total}`, comboPct > 0 ? h("span", { class: "cu-trigger__off", text: ` · ${Math.round(comboPct)}% off` }) : null) : null),
+              total ? h("span", { class: "cu-trigger__total" }, `Total ${total}`, comboPct > 0 ? h("span", { class: "cu-trigger__off", text: ` · ${offLabel(decision, members.length, comboPct).replace(/^Hasta/, "hasta")}` }) : null) : null,
+              tiersText(decision, members.length) ? h("span", { class: "cu-trigger__tiers", text: tiersText(decision, members.length) }) : null),
             h("span", { class: "cu-trigger__go", "aria-hidden": "true", html: ICONS.next })));
       };
       paint(comboMembers(decision, state.cart, await canonicalCart(), contextItemId));

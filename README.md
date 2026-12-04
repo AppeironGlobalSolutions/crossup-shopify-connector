@@ -224,7 +224,9 @@ un popup con los productos. Si la ficha o el popup reciben un combo de CrossUp
 - **El descuento del combo se muestra sólo si Shopify lo aplica.** Con los
   descuentos prendidos (sección 8), la API trae el del combo cuando la tienda
   lo aplica, y el total sale con el tramo que alcanza y el precio de antes
-  tachado. En modo `code`, al agregar el combo el snippet pide un código de un
+  tachado. Un descuento fijo dice «10% off»; uno escalonado, «Hasta 15% off» y
+  sus tramos («5% off con 2 · 15% off con los 3») en la tarjeta, la ficha y el
+  popup. En modo `code`, al agregar el combo el snippet pide un código de un
   solo uso para ese carrito y lo suma a los códigos que ya tenga. Si el canje
   falla, lo agregado queda igual, sin descuento. Si la API no trae descuento,
   el total es lo que se suma al carrito, con el precio de cada producto.
