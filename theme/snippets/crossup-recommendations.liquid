@@ -318,6 +318,61 @@
   /* Con uno o dos productos, el popup se achica en vez de quedar vacío. */
   .cu-modal--few .cu-modal__panel { width: min(600px, 100%); }
   .cu-modal--few .cu-track { grid-auto-columns: calc((100% - 16px) / 2); }
+  /* Al agregar: el diseño que eligió la tienda en el panel (vertical, horizontal o historia). Con un
+     solo producto, el producto manda: foto grande y sus datos al lado (abajo, en la historia). */
+  .cu-modal--single .cu-modal__panel { width: min(780px, 100%); }
+  .cu-modal--story .cu-modal__panel { width: min(440px, 100%); }
+  .cu-modal--vertical .cu-modal__panel { width: min(980px, 100%); }
+  .cu-feature .cu-card { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto auto 1fr; column-gap: 28px; row-gap: 10px; }
+  .cu-feature .cu-card__media { grid-row: 1 / -1; }
+  .cu-feature .cu-card__name { min-height: 0; -webkit-line-clamp: 3; font-size: 1.3em; font-weight: 600; line-height: 1.25; color: var(--cu-heading, var(--cu-fg)); }
+  .cu-feature .cu-price { font-size: 1.25em; }
+  .cu-feature .cu-card__foot { align-self: end; gap: 12px; }
+  .cu-feature .cu-card__foot .cu-btn { min-height: 48px; }
+  .cu-feature .cu-card__foot .cu-btn--outline, .cu-story .cu-card__foot .cu-btn--outline { background: var(--cu-btn-bg); color: var(--cu-btn-fg); }
+  /* La historia: la foto de borde a borde, con las barritas encima, como una historia. */
+  .cu-story { display: grid; gap: 12px; }
+  .cu-story__stage { position: relative; margin: 0 -24px; }
+  .cu-story__bars { position: absolute; top: 12px; right: 16px; left: 16px; z-index: 2; display: flex; gap: 4px; }
+  .cu-story__bars span { flex: 1; height: 3px; border-radius: 2px; background: color-mix(in srgb, var(--cu-fg) 18%, transparent); transition: background 0.2s ease; }
+  .cu-story__bars span.is-done { background: var(--cu-btn-bg); }
+  .cu-story__slides { margin: 0; padding: 0; list-style: none; }
+  .cu-story__slides > li { display: none; }
+  .cu-story__slides > li.is-on { display: block; animation: cu-fade 0.2s ease; }
+  .cu-story .cu-card { gap: 10px; }
+  .cu-story .cu-card__media { aspect-ratio: auto; height: min(340px, 38vh); border-radius: 0; }
+  .cu-story .cu-card__off { top: 28px; left: 16px; }
+  .cu-story .cu-card__name, .cu-story .cu-card > .cu-price, .cu-story .cu-card__foot { padding-inline: 24px; }
+  .cu-story .cu-card__name { min-height: 0; font-size: 1.15em; font-weight: 600; color: var(--cu-heading, var(--cu-fg)); }
+  .cu-story .cu-price { font-size: 1.15em; }
+  .cu-story .cu-qty { display: none; }
+  .cu-story .cu-card__foot .cu-btn { min-height: 48px; }
+  .cu-story .cu-nav { top: calc(min(340px, 38vh) / 2 - 18px); }
+  .cu-story .cu-nav--prev { left: 12px; }
+  .cu-story .cu-nav--next { right: 12px; }
+  .cu-vbody { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(250px, 1fr); gap: 28px; align-items: start; }
+  .cu-vlist { display: grid; margin: 0; padding: 0; list-style: none; }
+  .cu-vlist > li { padding: 14px 0; border-top: 1px solid var(--cu-border); }
+  .cu-vlist > li:first-child { padding-top: 0; border-top: 0; }
+  .cu-vlist .cu-card { display: grid; grid-template-columns: 84px minmax(0, 1fr); column-gap: 14px; row-gap: 6px; align-items: start; }
+  .cu-vlist .cu-card__media { grid-row: 1 / span 3; width: 84px; }
+  .cu-vlist .cu-card__name { min-height: 0; }
+  .cu-vlist .cu-card__foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; grid-column: 2; }
+  .cu-vlist .cu-card__foot .cu-chips { flex-basis: 100%; }
+  .cu-vlist .cu-card__foot .cu-qty { width: auto; }
+  .cu-vlist .cu-card__foot .cu-btn { flex: 1; width: auto; }
+  .cu-sum { display: grid; gap: 12px; padding: 16px; border-radius: var(--cu-radius); background: var(--cu-surface); }
+  .cu-sum__title { margin: 0; font-size: 1em; font-weight: 700; color: var(--cu-heading, var(--cu-fg)); }
+  .cu-sum__list { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+  .cu-sum__row { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; align-items: center; gap: 10px; font-size: 0.88em; }
+  .cu-sum__thumb { width: 40px; height: 40px; overflow: hidden; border-radius: var(--cu-radius); background: var(--cu-bg); }
+  .cu-sum__thumb img { width: 100%; height: 100%; object-fit: contain; }
+  .cu-sum__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cu-sum__qty { color: var(--cu-muted); }
+  .cu-sum__more { font-size: 0.82em; color: var(--cu-muted); }
+  .cu-sum__total { display: flex; justify-content: space-between; margin: 4px 0 0; padding-top: 12px; border-top: 1px solid var(--cu-border); }
+  .cu-sum .cu-btn { display: flex; align-items: center; justify-content: center; text-decoration: none; }
+  .cu-sum__cart { justify-self: center; font-size: 0.88em; color: var(--cu-fg); text-decoration: underline; }
 
   /* Carrito: el lateral y la página. */
   .cu-cart { margin: 4px 0 8px; }
@@ -490,6 +545,15 @@
     .cu-modal__foot .cu-btn { width: 100%; }
     .cu-track, .cu-cart--page .cu-track { grid-auto-columns: 46%; gap: 12px; }
     .cu-nav { display: none; }
+    .cu-feature .cu-card { grid-template-columns: 40% minmax(0, 1fr); column-gap: 14px; }
+    .cu-feature .cu-card__media { grid-row: 1 / span 3; }
+    .cu-feature .cu-card__foot { grid-column: 1 / -1; }
+    .cu-feature .cu-card__name { -webkit-line-clamp: 4; font-size: 1.1em; }
+    .cu-feature .cu-price { font-size: 1.1em; }
+    .cu-vbody { grid-template-columns: 1fr; gap: 20px; }
+    .cu-story__stage { margin: 0 -16px; }
+    .cu-story .cu-card__name, .cu-story .cu-card > .cu-price, .cu-story .cu-card__foot { padding-inline: 16px; }
+    .cu-story .cu-nav { display: grid; }
   }
   @keyframes cu-fade { from { opacity: 0; } }
   @keyframes cu-rise { from { opacity: 0; transform: translateY(12px) scale(0.98); } }
@@ -1685,9 +1749,71 @@
       };
       return hold;
     };
+    // El diseño del popup que eligió la tienda en el panel (ADR 0033 de SalesPilot): 0 vertical, 1
+    // horizontal y 2 historia, con otro para el celular si la tienda quiso. Sin dato, horizontal.
+    const POPUP_DESIGNS = ["vertical", "horizontal", "story"];
+    const popupDesign = (presentation) => {
+      const phone = window.matchMedia("(max-width: 749px)").matches;
+      const chosen = phone && Number.isInteger(presentation?.design_mobile) ? presentation.design_mobile : presentation?.design;
+      return POPUP_DESIGNS[chosen] ?? POPUP_DESIGNS[Number(cfg.popupDesign)] ?? "horizontal";
+    };
+    // La historia: de a un producto, con las barritas arriba y las flechas (o el dedo) para pasar.
+    const storyView = (cards) => {
+      let at = 0;
+      const bars = h("div", { class: "cu-story__bars", "aria-hidden": "true" }, cards.map(() => h("span")));
+      const slides = h("ul", { class: "cu-story__slides", role: "list" }, cards.map((node) => h("li", {}, node)));
+      const prev = h("button", { type: "button", class: "cu-nav cu-nav--prev", "aria-label": "Anterior", html: ICONS.prev });
+      const next = h("button", { type: "button", class: "cu-nav cu-nav--next", "aria-label": "Siguiente", html: ICONS.next });
+      const counter = h("p", { class: "cu-pager", "aria-live": "polite" });
+      const show = (index) => {
+        at = Math.max(0, Math.min(cards.length - 1, index));
+        [...slides.children].forEach((slide, position) => slide.classList.toggle("is-on", position === at));
+        [...bars.children].forEach((bar, position) => bar.classList.toggle("is-done", position <= at));
+        prev.disabled = at === 0;
+        next.disabled = at === cards.length - 1;
+        counter.textContent = cards.length > 1 ? `${at + 1} / ${cards.length}` : "";
+      };
+      prev.addEventListener("click", () => show(at - 1));
+      next.addEventListener("click", () => show(at + 1));
+      let startX = null;
+      slides.addEventListener("touchstart", (event) => {
+        startX = event.touches[0]?.clientX ?? null;
+      }, { passive: true });
+      slides.addEventListener("touchend", (event) => {
+        const endX = event.changedTouches[0]?.clientX;
+        if (startX !== null && endX !== undefined && Math.abs(endX - startX) > 40) show(at + (endX < startX ? 1 : -1));
+        startX = null;
+      });
+      show(0);
+      return h("div", { class: "cu-story" }, h("div", { class: "cu-story__stage" }, bars, slides, prev, next), counter);
+    };
+    // «Tu compra», al lado de la lista en el diseño vertical: lo que tiene el carrito y el subtotal.
+    const cartSummary = () => {
+      const node = h("aside", { class: "cu-sum", "aria-label": "Tu compra" });
+      const paint = () => {
+        const raw = state.cart.raw ?? {};
+        const items = Array.isArray(raw.items) ? raw.items : [];
+        node.replaceChildren(
+          h("h3", { class: "cu-sum__title", text: "Tu compra" }),
+          h("ul", { class: "cu-sum__list", role: "list" },
+            items.slice(0, 4).map((item) => h("li", { class: "cu-sum__row" },
+              h("span", { class: "cu-sum__thumb" }, item.image ? h("img", { src: sized(item.image, 120), alt: "" }) : null),
+              h("span", { class: "cu-sum__name", text: item.product_title || item.title || "" }),
+              h("span", { class: "cu-sum__qty", text: `× ${item.quantity}` }))),
+            items.length > 4 ? h("li", { class: "cu-sum__more", text: `y ${items.length - 4} más` }) : null),
+          h("p", { class: "cu-sum__total" }, h("span", { text: "Subtotal" }), h("strong", { text: cents(raw.total_price ?? 0, raw.currency) })),
+          h("a", { class: "cu-btn cu-btn--block", href: `${cfg.root}checkout`, text: cfg.popupCheckout || "Finalizar compra" }),
+          h("a", { class: "cu-sum__cart", href: `${cfg.root}cart`, text: "Ver carrito" }));
+      };
+      paint();
+      return { node, paint };
+    };
     const popup = ({ decision, results, line }) => {
       const list = results.slice(0, Number(cfg.popupLimit) || 8);
       const byItem = new Map(list.map((result) => [result.item_id, result]));
+      const presentation = decision?.presentation ?? {};
+      const design = popupDesign(presentation);
+      const single = list.length === 1;
       let count = 0;
       const currency = state.cart.raw?.currency;
       const variantTitle = line?.variant_title && line.variant_title !== "Default Title" ? line.variant_title : "";
@@ -1697,32 +1823,43 @@
       const titleId = "cu-popup-title";
       const close = h("button", { type: "button", class: "cu-modal__close", "aria-label": "Cerrar", html: ICONS.close });
       const keepShopping = h("button", { type: "button", class: "cu-btn cu-btn--outline", text: cfg.popupClose || "Seguir comprando" });
-      const strip = h("ul", { class: "cu-track", role: "list" });
-      const pager = h("p", { class: "cu-pager", "aria-live": "polite" });
       const leave = keepShopping;
-      const content = [rail(strip, pager), pager];
-      const foot = h("footer", { class: "cu-modal__foot" }, keepShopping);
-      for (const result of list) {
-        strip.append(h("li", {}, card({
-          result,
-          buttonText: cfg.popupButton || "Lo quiero",
-          onAdd: async ({ variant, quantity, button }) => {
-            try {
-              const parsed = await addToCart(variant.external_id, quantity);
-              await added(parsed);
-              signals?.addToCart(decision, result, { variantId: variant.variant_id, position: result.position, quantity });
-              crossup.flush();
-              takeOffer(decision, { result, quantity });
-              count += 1;
-              button.className = "cu-btn cu-btn--block cu-btn--done";
-              button.replaceChildren(icon("check"), document.createTextNode(" Agregado"));
-              return true;
-            } catch {
-              return false;
-            }
-          },
-        })));
+      const summary = design === "vertical" ? cartSummary() : null;
+      const cards = list.map((result) => card({
+        result,
+        buttonText: presentation.button || cfg.popupButton || "Lo quiero",
+        onAdd: async ({ variant, quantity, button }) => {
+          try {
+            const parsed = await addToCart(variant.external_id, quantity);
+            await added(parsed);
+            signals?.addToCart(decision, result, { variantId: variant.variant_id, position: result.position, quantity });
+            crossup.flush();
+            takeOffer(decision, { result, quantity });
+            count += 1;
+            button.className = "cu-btn cu-btn--block cu-btn--done";
+            button.replaceChildren(icon("check"), document.createTextNode(" Agregado"));
+            summary?.paint();
+            return true;
+          } catch {
+            return false;
+          }
+        },
+      }));
+      const title = h("h2", { class: "cu-modal__title", id: titleId }, presentation.title || cfg.popupTitle || "Completá tu compra", sealAfter());
+      // Con un solo producto, el producto destacado; con varios, cada diseño a su manera.
+      const items = (className) => h("ul", { class: className, role: "list" }, cards.map((node) => h("li", {}, node)));
+      let content;
+      if (design === "story") content = [title, storyView(cards)];
+      else if (design === "vertical") {
+        const main = single ? h("div", { class: "cu-feature" }, cards[0]) : items("cu-vlist");
+        content = [h("div", { class: "cu-vbody" }, h("div", { class: "cu-vmain" }, title, main), summary.node)];
+      } else if (single) content = [title, h("div", { class: "cu-feature" }, cards[0])];
+      else {
+        const strip = items("cu-track");
+        const pager = h("p", { class: "cu-pager", "aria-live": "polite" });
+        content = [title, rail(strip, pager), pager];
       }
+      const foot = h("footer", { class: "cu-modal__foot" }, keepShopping);
       const panel = h(
         "div",
         { class: "cu-modal__panel" },
@@ -1732,15 +1869,12 @@
             h("span", { class: "cu-added__label", text: "Agregaste al carrito" }),
             lineName ? h("span", { class: "cu-added__name", text: `${lineName}${linePrice}` }) : null),
           close),
-        h("div", { class: "cu-modal__body" },
-          h("h2", { class: "cu-modal__title", id: titleId },
-            cfg.popupTitle || "Completá tu compra",
-            sealAfter()),
-          content),
+        h("div", { class: "cu-modal__body" }, content),
         foot,
       );
       const backdrop = h("div", { class: "cu-modal__backdrop" });
-      const modal = h("div", { class: `cu-ui cu-modal${list.length <= 2 ? " cu-modal--few" : ""}`, role: "dialog", "aria-modal": "true", "aria-labelledby": titleId, "data-crossup-moment": "cart" }, backdrop, panel);
+      const variants = [`cu-modal--${design}`, single ? "cu-modal--single" : "", design === "horizontal" && !single && list.length <= 2 ? "cu-modal--few" : ""];
+      const modal = h("div", { class: ["cu-ui cu-modal", ...variants.filter(Boolean)].join(" "), role: "dialog", "aria-modal": "true", "aria-labelledby": titleId, "data-crossup-moment": "cart", "data-crossup-design": design }, backdrop, panel);
       dress(modal, themeContext());
       clicksOf(panel, decision, signals, byItem);
       let onClosed = () => {};
