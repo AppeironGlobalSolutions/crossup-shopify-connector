@@ -1098,9 +1098,10 @@
       "--cu-muted": `color-mix(in srgb, ${fg} 62%, transparent)`,
       "--cu-font": body.fontFamily,
       "--cu-btn-bg": solid(b?.backgroundColor) || variable("--color-button") || fg,
-      // El texto del botón del tema puede estar transparente mientras agrega (el spinner de Hyper y
-      // parecidos): un color transparente no sirve, se usa el de la variable o el fondo.
-      "--cu-btn-fg": (solid(b?.backgroundColor) && solid(b?.color)) || variable("--color-button-text") || bg,
+      // Mientras agrega, el tema esconde el texto de su botón para mostrar el spinner: lo deja
+      // transparente o del mismo color que el fondo (Verden). Ese color no sirve: se usa el de la
+      // variable del tema o el fondo.
+      "--cu-btn-fg": (solid(b?.backgroundColor) && solid(b?.color) !== b?.backgroundColor && solid(b?.color)) || variable("--color-button-text") || bg,
       "--cu-btn-radius": b?.borderRadius || "4px",
       "--cu-btn-weight": b?.fontWeight || "500",
       "--cu-btn-transform": b?.textTransform || "none",
