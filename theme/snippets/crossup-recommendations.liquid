@@ -384,6 +384,17 @@
   .cu-vrow__save { flex-basis: 100%; font-size: 0.82em; font-weight: 600; color: #047857; }
   .cu-vrow__price { display: grid; flex: none; justify-items: end; font-weight: 600; }
   .cu-vrow__price s { font-size: 0.82em; font-weight: 400; color: var(--cu-muted); }
+  /* Debajo del pack elegido, una fila por unidad con sus atributos, como la vista previa del panel. */
+  .cu-vunits { display: grid; gap: 6px; margin-top: -2px; padding: 10px 12px; border-radius: var(--cu-radius); background: var(--cu-surface); }
+  .cu-vunit { display: grid; grid-template-columns: 20px repeat(var(--cu-vattrs, 1), minmax(0, 1fr)); align-items: center; gap: 8px; }
+  .cu-vunit--head { font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--cu-muted); }
+  .cu-vunit__n { font-size: 0.85em; font-weight: 600; text-align: center; color: var(--cu-muted); }
+  .cu-vunit__attr { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cu-vunit__field { position: relative; display: block; min-width: 0; }
+  .cu-vunit__select { display: block; width: 100%; min-width: 0; height: 38px; margin: 0; padding: 0 30px 0 10px !important; border: 1px solid var(--cu-border); border-radius: var(--cu-radius); background: var(--cu-bg); color: var(--cu-fg); font: inherit; font-size: 0.9em; line-height: 1.2; -webkit-appearance: none; appearance: none; cursor: pointer; }
+  .cu-vunit__select:focus-visible { outline: 2px solid var(--cu-btn-bg); outline-offset: 1px; }
+  .cu-vunit__select:disabled { cursor: default; opacity: 0.6; }
+  .cu-vunit__field .cu-icon { position: absolute; top: 50%; right: 10px; display: flex; transform: translateY(-50%); pointer-events: none; color: var(--cu-muted); }
   .cu-volume__note { margin: 0; font-size: 0.85em; color: var(--cu-muted); }
   .cu-volume__note:empty { display: none; }
   .cu-volume__note.is-error { color: #b91c1c; }
@@ -2132,11 +2143,16 @@
       });
       return tiers.some((tier) => Number(tier.quantity) > 1) ? { ...volume, tiers } : null;
     };
-    // Lo que se paga por un pack con el precio de la unidad: con porcentaje, sobre cada unidad; con
-    // «pagá M», M unidades.
-    const packTotal = (unit, tier) => {
-      const regular = unit * Number(tier.quantity);
-      if (Number(tier.pay_quantity) > 0) return { now: unit * Number(tier.pay_quantity), before: regular };
+    // Lo que se paga por un pack con el precio de cada unidad: con porcentaje, sobre cada unidad; con
+    // «pagá M», las N − M más baratas van sin cargo, como las regala Shopify en un «comprá M, llevate
+    // N − M» del mismo producto.
+    const packTotal = (prices, tier) => {
+      const regular = prices.reduce((sum, price) => sum + price, 0);
+      const pay = Number(tier.pay_quantity);
+      if (pay > 0) {
+        const free = [...prices].sort((a, b) => a - b).slice(0, Math.max(0, prices.length - pay));
+        return { now: regular - free.reduce((sum, price) => sum + price, 0), before: regular };
+      }
       if (Number(tier.percentage) > 0) return { now: regular * (1 - Number(tier.percentage) / 100), before: regular };
       return { now: regular, before: regular };
     };
@@ -2167,20 +2183,80 @@
       const highlighted = volume.tiers.findIndex((tier) => tier.highlighted);
       let chosen = highlighted >= 0 ? highlighted : 0;
       let busy = false;
+      let refocus = "";
+      const sellable = () => purchasable({ product: shooter });
+      // Con más de una variante, cada unidad del pack elige la suya («Tamaños», «Color»), como en la
+      // vista previa del panel: una fila por unidad, debajo del pack elegido.
+      const groups = sellable().length > 1 ? attributeGroups(sellable()) : [];
       // La variante elegida en el formulario del tema y si hoy se puede comprar.
       const current = () => {
-        const sellable = purchasable({ product: shooter });
+        const options = sellable();
         const fromTheme = themeVariant(scope);
-        const variant = (shooter.variants ?? []).find((option) => option.external_id === fromTheme) ?? sellable[0];
-        return { variant, available: Boolean(variant) && sellable.includes(variant) };
+        const variant = (shooter.variants ?? []).find((option) => option.external_id === fromTheme) ?? options[0];
+        return { variant, available: Boolean(variant) && options.includes(variant) };
+      };
+      // Las unidades del pack arrancan con la variante del tema y la siguen mientras el comprador no
+      // las cambie. Cambiar de pack no borra lo elegido: el pack usa las primeras.
+      const kept = [];
+      let units = [];
+      const fit = (quantity) => {
+        const options = sellable();
+        const { variant } = current();
+        const seed = options.includes(variant) ? variant : options[0] ?? null;
+        while (kept.length < quantity) kept.push({ variant: seed, touched: false });
+        for (const unit of kept) if (!unit.touched) unit.variant = seed;
+        units = kept.slice(0, quantity);
+      };
+      // Elegir un valor en una unidad: la variante con ese valor y los demás que ya tenía; si esa no se
+      // vende, la primera que sí con ese valor.
+      const pick = (unit, group, value) => {
+        const options = sellable();
+        const keeps = (variant) => groups.every((other) => (other === group ? other.of(variant) === value : other.of(variant) === other.of(unit.variant)));
+        unit.variant = options.find(keeps) ?? options.find((variant) => group.of(variant) === value) ?? unit.variant;
+        unit.touched = true;
+      };
+      const mixed = () => groups.length > 0 && units.length > 1;
+      const unitRows = () => {
+        if (!mixed()) return null;
+        const rows = units.map((unit, index) => {
+          const name = `Unidad ${index + 1}`;
+          return h("div", { class: "cu-vunit", role: "group", "aria-label": name },
+            h("span", { class: "cu-vunit__n", "aria-hidden": "true", text: String(index + 1) }),
+            groups.map((group) => {
+              const key = `${index}\u0000${group.name}`;
+              const select = h("select", { class: "cu-vunit__select", "aria-label": `${name}, ${group.name || "variante"}`, disabled: busy },
+                group.values.map((value) => h("option", { value, text: value })));
+              select.value = unit.variant ? group.of(unit.variant) : "";
+              select.dataset.cuKey = key;
+              select.addEventListener("change", () => {
+                pick(unit, group, select.value);
+                refocus = key;
+                paint();
+              });
+              return h("span", { class: "cu-vunit__field" }, select, icon("chevron"));
+            }));
+        });
+        const head = h("div", { class: "cu-vunit cu-vunit--head", "aria-hidden": "true" },
+          h("span", { class: "cu-vunit__n", text: "#" }),
+          groups.map((group) => h("span", { class: "cu-vunit__attr", text: group.name || "Variante" })));
+        return h("div", { class: "cu-vunits", style: `--cu-vattrs: ${groups.length}` }, head, rows);
       };
       const paint = () => {
+        const pack = volume.tiers[chosen];
+        fit(Number(pack?.quantity) || 1);
         const { variant, available } = current();
-        const price = variant ? priceOf(variant) : null;
-        const unit = Number(price?.amount);
-        const amount = (value) => money({ amount: value.toFixed(2), currency: price.currency });
-        list.replaceChildren(...volume.tiers.map((tier, index) => {
-          const totals = unit > 0 ? packTotal(unit, tier) : null;
+        const unit = Number(priceOf(variant)?.amount);
+        const currency = priceOf(variant)?.currency ?? priceOf(units[0]?.variant)?.currency;
+        const amount = (value) => money({ amount: value.toFixed(2), currency });
+        const prices = units.map((one) => Number(priceOf(one.variant)?.amount));
+        // El pack elegido suma la variante de cada unidad; los demás, la del tema.
+        const totalsOf = (tier, index) => {
+          if (index === chosen && mixed()) return prices.every((price) => price > 0) ? packTotal(prices, tier) : null;
+          return unit > 0 ? packTotal(Array.from({ length: Number(tier.quantity) }, () => unit), tier) : null;
+        };
+        const nodes = [];
+        volume.tiers.forEach((tier, index) => {
+          const totals = totalsOf(tier, index);
           const saving = totals ? totals.before - totals.now : 0;
           const on = index === chosen;
           const row = h("button", { type: "button", class: `cu-vrow${on ? " is-on" : ""}`, role: "radio", "aria-checked": String(on), disabled: busy },
@@ -2195,30 +2271,46 @@
             chosen = index;
             paint();
           });
-          return row;
-        }));
-        cta.disabled = busy || !available;
+          nodes.push(row);
+          if (on) nodes.push(unitRows());
+        });
+        list.replaceChildren(...nodes.filter(Boolean));
+        const ready = mixed() ? units.every((one) => one.variant && sellable().includes(one.variant)) : available;
+        cta.disabled = busy || !ready;
         // El botón dice cuánto se paga por el pack elegido, como la vista previa del panel: al lado del
         // botón del tema, así no son dos botones iguales.
-        const pack = volume.tiers[chosen];
-        const total = unit > 0 && pack ? amount(packTotal(unit, pack).now) : "";
+        const totals = pack ? totalsOf(pack, chosen) : null;
+        const total = totals ? amount(totals.now) : "";
         const label = volume.button || "Agregar al carrito";
-        cta.replaceChildren(busy ? "Agregando…" : available ? (total ? `${label} · ${total}` : label) : "Sin stock");
+        cta.replaceChildren(busy ? "Agregando…" : ready ? (total ? `${label} · ${total}` : label) : "Sin stock");
+        if (refocus) {
+          const target = [...list.querySelectorAll("select")].find((select) => select.dataset.cuKey === refocus);
+          refocus = "";
+          target?.focus();
+        }
       };
       cta.addEventListener("click", async () => {
-        const { variant, available } = current();
         const quantity = Number(volume.tiers[chosen]?.quantity) || 1;
-        if (busy || !available) return;
+        const { variant, available } = current();
+        const picked = mixed() ? units.map((one) => one.variant) : Array.from({ length: quantity }, () => variant);
+        if (busy || !(mixed() ? picked.every((one) => one && sellable().includes(one)) : available)) return;
+        // Las unidades de una misma variante van en una sola línea.
+        const lines = [];
+        for (const one of picked) {
+          const line = lines.find((entry) => entry.id === one.external_id);
+          if (line) line.quantity += 1;
+          else lines.push({ id: one.external_id, quantity: 1 });
+        }
         busy = true;
         note.classList.remove("is-error");
         note.textContent = "";
         paint();
         try {
-          const parsed = await addLines([{ id: variant.external_id, quantity }]);
+          const parsed = await addLines(lines);
           await added(parsed);
           // El código va antes de `afterAdd`, que puede llevar a /cart.
           if (quantity > 1) await takeVolume(decision, quantity);
-          afterAdd(section, { variantId: variant.external_id, quantity });
+          afterAdd(section, { variantId: lines[0].id, quantity, lines });
         } catch {
           note.classList.add("is-error");
           note.textContent = "No se pudo agregar. Probá de nuevo.";
@@ -2232,10 +2324,12 @@
         volume.subtitle ? h("p", { class: "cu-volume__subtitle", text: volume.subtitle }) : null);
       section.append(head, list, cta, note);
       paint();
-      // Cambiar la variante en el tema cambia los montos. Hay temas que cambian el campo `id` un rato
-      // después del clic: se vuelve a mirar.
+      // Cambiar la variante en el tema cambia los montos y las unidades que el comprador no tocó. Hay
+      // temas que cambian el campo `id` un rato después del clic: se vuelve a mirar. Lo de adentro del
+      // bloque no cuenta: repintar mientras se abre un select lo cerraría.
       let pending = [];
       const repaint = (event) => {
+        if (section.contains(event.target)) return;
         if (!event.target?.closest?.('form[action*="/cart/add"], variant-selects, variant-radios, [class*="variant"], [class*="option"]')) return;
         pending.forEach(clearTimeout);
         pending = [setTimeout(paint, 80), setTimeout(paint, 450)];
