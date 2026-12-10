@@ -40,6 +40,9 @@
   primera sección con productos. Si CrossUp los pide en carrusel, van en una tira; si no, va el
   primero. Cada tarjeta abre el popup del combo. El título y el subtítulo de la sección vienen de
   CrossUp y, si no vienen, home_title (por defecto, «Combos para vos») y home_subtitle.
+  Un combo que ya está en el carrito no sale de la tira: su tarjeta queda marcada con home_added
+  (por defecto, «Combo agregado») y, al tocarla, abre el carrito. Si después se saca algo del
+  carrito, la tarjeta vuelve a ofrecer el combo.
   home_anchor y home_position: dónde va la sección (por defecto,
   'main .shopify-section:has(.product-card)' y 'afterend'). Los combos se piden cuando el lugar
   está por verse, y «No, gracias» saca ese combo por el resto de la visita.
@@ -112,6 +115,7 @@
   assign cu_combo_label = combo_label | default: 'Combo sugerido'
   assign cu_home_title = home_title | default: 'Combos para vos'
   assign cu_home_subtitle = home_subtitle | default: ''
+  assign cu_home_added = home_added | default: 'Combo agregado'
   assign cu_home_anchor = home_anchor | default: 'main .shopify-section:has(.product-card)'
   assign cu_home_position = home_position | default: 'afterend'
   assign cu_drawer = drawer | default: 'cart-drawer'
@@ -163,6 +167,7 @@
   data-combo-label="{{ cu_combo_label | escape }}"
   data-home-title="{{ cu_home_title | escape }}"
   data-home-subtitle="{{ cu_home_subtitle | escape }}"
+  data-home-added="{{ cu_home_added | escape }}"
   data-home-anchor="{{ cu_home_anchor | escape }}"
   data-home-position="{{ cu_home_position | escape }}"
   data-drawer="{{ cu_drawer | escape }}"
@@ -421,6 +426,11 @@
   .cu-hcard__off[hidden] { display: none !important; }
   .cu-hcard__tiers { margin-top: 2px; font-size: 0.8em; color: var(--cu-muted); }
   .cu-hcard__tiers:empty { display: none; }
+  /* El combo que ya está en el carrito: la tarjeta queda, con la marca arriba de la foto y un tilde en
+     lugar de la bolsa. */
+  .cu-hcard__added { position: absolute; top: 12px; left: 12px; z-index: 1; display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; background: var(--cu-btn-bg); color: var(--cu-btn-fg); font-size: 12px; font-weight: 700; line-height: 1.3; letter-spacing: 0.02em; }
+  .cu-hcard__added[hidden] { display: none !important; }
+  .cu-hcard--added .cu-hcard__off { display: none !important; }
 
   /* Promo por cantidad (ADR 0032): los packs del producto de la ficha, uno por fila, con su total. */
   .cu-volume { display: grid; gap: 10px; margin: 16px 0; }
@@ -714,6 +724,14 @@
     members.sort((a, b) => order[a.role] - order[b.role]);
     return members.length >= 2 && members.some((member) => member.role !== "cart") ? members : [];
   };
+  // Un combo está agregado cuando todo lo que se puede armar de él ya está en el carrito.
+  const comboAdded = (decision, cart, cartItems) => {
+    const all = comboMembers(decision, { items: [] }, []);
+    if (all.length === 0) return false;
+    const products = new Set(cart.items.map((line) => String(line.product_id)));
+    const items = new Set(cartItems.map((line) => line.item_id));
+    return all.every(({ result }) => items.has(result.item_id) || products.has(String(result.product.item?.external_id ?? "")));
+  };
 
   // Espera a que aparezca algo: hay partes del tema que cargan después de la página.
   const waitFor = (find, ms = 10000) =>
@@ -965,6 +983,7 @@
     next: '<svg viewBox="0 0 20 20" width="16" height="16" fill="none" aria-hidden="true"><path d="m8 5 5 5-5 5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     close: '<svg viewBox="0 0 20 20" width="18" height="18" fill="none" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
     check: '<svg viewBox="0 0 20 20" width="12" height="12" fill="none" aria-hidden="true"><path d="m4.5 10.5 3.5 3.5 7.5-8" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    done: '<svg viewBox="0 0 20 20" width="20" height="20" fill="none" aria-hidden="true"><path d="m4.5 10.5 3.5 3.5 7.5-8" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     bag: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" aria-hidden="true"><path d="M6 7.5h12l-1 12.5H7L6 7.5Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M9 7.5a3 3 0 0 1 6 0" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
     cart: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true"><path d="M3 4h2l2.4 10.2a1 1 0 0 0 1 .8h8.7a1 1 0 0 0 1-.8L20 8H6.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><circle cx="9.5" cy="19" r="1.4" fill="currentColor"/><circle cx="17" cy="19" r="1.4" fill="currentColor"/></svg>',
   };
@@ -2160,11 +2179,15 @@
       if (bundles.length === 0) return;
       const cartItems = await canonicalCart();
       const dismissed = dismissedCombos();
-      // Cada combo es una decisión. No van los que no se pueden armar (sin stock, o todo ya en el
-      // carrito) ni los que el comprador descartó en esta visita.
+      // Cada combo es una decisión. No van los que no se pueden armar (sin stock) ni los que el
+      // comprador descartó en esta visita. El que ya está entero en el carrito va, marcado como
+      // agregado y con su total completo.
       const combos = bundles
         .filter((decision) => Array.isArray(decision?.results) && !dismissed.includes(comboKey(decision)))
-        .map((decision) => ({ decision, members: comboMembers(decision, state.cart, cartItems) }))
+        .map((decision) => {
+          const added = comboAdded(decision, state.cart, cartItems);
+          return { decision, added, members: added ? comboMembers(decision, { items: [] }, []) : comboMembers(decision, state.cart, cartItems) };
+        })
         .filter((combo) => combo.members.length > 0);
       if (combos.length === 0) return;
       // En carrusel, una tira de tarjetas; si no, el primero. Con uno solo no hay tira.
@@ -2181,16 +2204,19 @@
       const heading = h("h2", { class: "cu-home__title" }, title, sealAfter());
       const head = h("div", { class: "cu-home__head" }, heading, subtitle ? h("p", { class: "cu-home__subtitle", text: subtitle }) : null);
       const strip = h("ul", { class: carousel ? "cu-track cu-hstrip" : "cu-hstrip", role: "list" });
-      // Una tarjeta sale cuando su combo ya no tiene nada para sumar o el comprador lo descartó. Sin
-      // tarjetas, sale la sección.
+      // Una tarjeta sale cuando su combo ya no se puede armar o el comprador lo descartó. Agregarlo
+      // al carrito no la saca: queda marcada (setAdded). Sin tarjetas, sale la sección.
       const drop = (slot) =>
         fadeOut(slot, () => {
           slot.remove();
           if (!strip.querySelector("[data-crossup-combo]")) section.remove();
         });
-      const cards = shown.map(({ decision, members }, index) => {
+      const addedText = cfg.homeAdded || "Combo agregado";
+      const cards = shown.map(({ decision, members, added }, index) => {
         const name = presentationOf(decision).title || cfg.comboTitle || "Llevá el combo completo";
         const off = h("span", { class: "cu-hcard__off", hidden: "" });
+        const addedTag = h("span", { class: "cu-hcard__added", hidden: "" }, icon("check"), addedText);
+        const bag = h("span", { class: "cu-hcard__bag", "aria-hidden": "true", html: ICONS.bag });
         const count = h("span", { class: "cu-hcard__count" });
         const price = h("span", { class: "cu-hcard__price" });
         const tiers = h("span", { class: "cu-hcard__tiers" });
@@ -2210,14 +2236,33 @@
           h("span", { class: "cu-hcard__media" },
             comboMedia({ decision, members, ratio: "4:5", animated: true }),
             off,
-            h("span", { class: "cu-hcard__bag", "aria-hidden": "true", html: ICONS.bag })),
+            addedTag,
+            bag),
           h("span", { class: "cu-hcard__caption" },
             h("span", { class: "cu-hcard__name", text: name }),
             count,
             price,
             tiers));
         const slot = h("li", { class: "cu-hcard-slot", "data-crossup-combo": "", "data-crossup-decision": decision.decision_id }, button);
+        // Agregado: la tarjeta queda con la marca y, al tocarla, abre el carrito en vez del popup.
+        let isAdded = false;
+        const setAdded = (on) => {
+          if (on === isAdded) return;
+          isAdded = on;
+          button.classList.toggle("cu-hcard--added", on);
+          slot.toggleAttribute("data-crossup-added", on);
+          addedTag.hidden = !on;
+          bag.innerHTML = on ? ICONS.done : ICONS.bag;
+          button.setAttribute("aria-label", on ? `${addedText}: ${name}. Ver el carrito` : `Ver el combo: ${name}`);
+          if (on) button.removeAttribute("aria-haspopup");
+          else button.setAttribute("aria-haspopup", "dialog");
+        };
+        if (added) setAdded(true);
         button.addEventListener("click", () => {
+          if (isAdded) {
+            if (!openCartDrawer()) window.location.href = `${cfg.root}cart`;
+            return;
+          }
           openCombo({
             decision,
             placement: "home",
@@ -2230,7 +2275,7 @@
           });
         });
         strip.append(slot);
-        return { decision, slot, index, paint };
+        return { decision, slot, index, paint, setAdded };
       });
       if (carousel) {
         const pager = h("p", { class: "cu-pager", "aria-live": "polite" });
@@ -2249,15 +2294,24 @@
           if (card.slot.isConnected) signals?.impression(card.decision, { position: card.index + 1 });
         });
       }
-      // Lo que entra al carrito, por el combo o por otro lado: el combo que ya no tiene nada para
-      // sumar sale de la tira; el resto pone al día su total y su descuento.
+      // Lo que entra al carrito, por el combo o por otro lado: el combo que ya está entero en el
+      // carrito queda marcado como agregado (no sale de la tira, para no romperla); el que ya no se
+      // puede armar sale; el resto pone al día su total y su descuento.
       listeners.add(async () => {
         const items = await canonicalCart();
         for (const card of cards) {
           if (!card.slot.isConnected) continue;
+          if (comboAdded(card.decision, state.cart, items)) {
+            card.setAdded(true);
+            card.paint(comboMembers(card.decision, { items: [] }, []));
+            continue;
+          }
           const now = comboMembers(card.decision, state.cart, items);
           if (now.length === 0) drop(card.slot);
-          else card.paint(now);
+          else {
+            card.setAdded(false);
+            card.paint(now);
+          }
         }
       });
     };
