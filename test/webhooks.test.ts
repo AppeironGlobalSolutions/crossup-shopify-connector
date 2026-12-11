@@ -233,6 +233,26 @@ describe("processWebhook", () => {
     ]);
   });
 
+  test("stock del producto de un combo de CrossUp (ADR 0035): se ignora sin mandar nada", async () => {
+    const { deps, recorded } = fakeDeps({
+      [VARIANT_BY_INVENTORY_ITEM]: {
+        inventoryItem: {
+          variant: {
+            ...variant({ sku: "CROSSUP-6b0f59d13c554b9850527b8d" }),
+            product: { id: "gid://shopify/Product/10000000000009" },
+          },
+        },
+      },
+    });
+    const outcome = await processWebhook(
+      "inventory_levels/update",
+      { inventory_item_id: 52000000000009 },
+      deps,
+    );
+    expect(outcome.action).toBe("ignored");
+    expect(recorded.observed).toHaveLength(0);
+  });
+
   test("stock de un ítem sin variante: se ignora sin mandar nada", async () => {
     const { deps, recorded } = fakeDeps({
       [VARIANT_BY_INVENTORY_ITEM]: { inventoryItem: { variant: null } },

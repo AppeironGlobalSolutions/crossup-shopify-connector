@@ -46,6 +46,12 @@
   home_anchor y home_position: dónde va la sección (por defecto,
   'main .shopify-section:has(.product-card)' y 'afterend'). Los combos se piden cuando el lugar
   está por verse, y «No, gracias» saca ese combo por el resto de la visita.
+  El combo como producto (ADR 0035 de SalesPilot): un combo que la tienda pone en una colección
+  desde el panel es un producto de la tienda con SKU CROSSUP-<id del combo>. Cuando entra al
+  carrito, lo agregue el botón que lo agregue, el snippet lo cambia por los productos del combo,
+  con la señal y el descuento de un combo de la home. Si el combo ya no se puede armar, la línea
+  sale del carrito con un aviso. Funciona con cualquier momento (moments) puesto en el tema;
+  anchors: 'off' lo apaga.
 
   Un solo momento, donde se pone el snippet (en un bloque «Liquid personalizado»):
     {% render 'crossup-recommendations', surface: 'pdp', key: 'spk_…', connection: 'cn_…' %}
@@ -174,6 +180,7 @@
   data-drawer-anchor="{{ cu_drawer_anchor | escape }}"
   data-cart-anchor="{{ cu_cart_anchor | escape }}"
   data-placement="{{ cu_placement | escape }}"
+  data-anchors="{{ anchors | escape }}"
   data-money-format="{{ shop.money_format | strip_html | escape }}"
   data-badge="{{ badge | escape }}"
   data-badge-logo="{{ badge_logo | escape }}"
@@ -565,6 +572,7 @@
     .cu-story .cu-card__name, .cu-story .cu-card > .cu-price, .cu-story .cu-card__foot { padding-inline: 16px; }
     .cu-story .cu-nav { display: grid; }
   }
+  .cu-toast { position: fixed; left: 50%; bottom: 24px; z-index: 2147483000; max-width: min(92vw, 420px); padding: 12px 16px; border-radius: 10px; background: #1f2937; color: #fff; font: inherit; font-size: 14px; line-height: 1.4; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.2); transform: translateX(-50%); animation: cu-fade 0.2s ease; }
   @keyframes cu-fade { from { opacity: 0; } }
   @keyframes cu-rise { from { opacity: 0; transform: translateY(12px) scale(0.98); } }
   @keyframes cu-sheet { from { transform: translateY(100%); } }
@@ -706,6 +714,10 @@
   // Un combo de CrossUp llega como una decisión de ficha o de carrito con `engine:bundle` en cada
   // resultado, y los resultados son los productos del combo.
   const COMBO_REASON = "engine:bundle";
+  // El producto que representa a un combo en una colección de la tienda (ADR 0035 de SalesPilot):
+  // una variante con este SKU. `cart.js` trae el SKU de cada línea, no sus etiquetas.
+  const ANCHOR_SKU = /^CROSSUP-[A-Za-z0-9_-]{1,64}$/;
+  const isAnchorLine = (line) => ANCHOR_SKU.test(String(line?.sku ?? ""));
   const isCombo = (decision) => (decision?.results ?? []).some((result) => (result.reason_codes ?? []).includes(COMBO_REASON));
   // Los productos del combo: el de la ficha («this»), los que ya están en el carrito («cart») y los
   // que se pueden sumar («pick»). Lo que no se puede comprar queda afuera. Sin dos productos, o sin
@@ -1368,6 +1380,106 @@
       tell("crossup");
     };
 
+    // ── El combo como producto de la tienda (ADR 0035 de SalesPilot). Una línea con SKU CROSSUP-<id>
+    // es el producto que representa a un combo en una colección: se cambia por los productos del
+    // combo, con la señal del combo y su código, como si se agregara desde la home. Lo agregue el
+    // botón que lo agregue: la ficha, la colección o el carrito lateral. Si el combo ya no se puede
+    // armar, la línea sale y se avisa.
+    const toast = (message) => {
+      document.querySelector(".cu-toast")?.remove();
+      const node = h("div", { class: "cu-toast", role: "status" }, message);
+      document.body.append(node);
+      setTimeout(() => node.remove(), 6000);
+    };
+    const removeLine = async (line) => {
+      ownAddUntil = Date.now() + 4000;
+      const sections = themeSections();
+      const body = { id: String(line.key), quantity: 0 };
+      if (sections.length > 0) {
+        body.sections = sections.join(",");
+        body.sections_url = window.location.pathname;
+      }
+      const response = await fetch(`${cfg.root}cart/change.js`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify(body),
+      });
+      const parsed = await response.json().catch(() => ({}));
+      if (!response.ok || parsed?.status) throw new Error(`cart/change ${response.status}`);
+      return parsed;
+    };
+    const anchorDecision = async (sku) => {
+      if (!cfg.key || !cfg.connection) return null;
+      const controller = typeof AbortController === "function" ? new AbortController() : null;
+      const timer = controller ? setTimeout(() => controller.abort(), 8000) : 0;
+      try {
+        const base = String(cfg.baseUrl || "https://api.crossup.ai/salespilot").replace(/\/+$/, "");
+        const response = await fetch(`${base}/v1/bundles/by-anchor`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "application/json", Authorization: `Bearer ${cfg.key}` },
+          body: JSON.stringify({ connection_id: cfg.connection, sku, placement_key: placement("anchor") }),
+          ...(controller ? { signal: controller.signal } : {}),
+        });
+        if (!response.ok) return { failed: true };
+        const parsed = await response.json().catch(() => null);
+        return { decision: parsed?.bundle && typeof parsed.bundle === "object" ? parsed.bundle : null };
+      } catch {
+        return { failed: true };
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+    let expanding = false;
+    const expandAnchors = async () => {
+      if (expanding || cfg.anchors === "off") return;
+      const lines = state.cart.items.filter(isAnchorLine);
+      if (lines.length === 0) return;
+      expanding = true;
+      try {
+        for (const line of lines) {
+          const quantity = Math.max(1, Number(line.quantity) || 1);
+          const answer = await anchorDecision(String(line.sku));
+          // Sin respuesta (la API caída, la red) la línea queda: el próximo cambio del carrito reintenta.
+          if (answer.failed) continue;
+          const decision = answer.decision;
+          const results = decision?.results ?? [];
+          const members = results.filter((result) => result.product).map((result) => ({ result, variant: pickVariant(result) }));
+          // El SKU es el combo completo: si falta un producto, no se arma a medias.
+          if (members.length < 2 || members.length !== results.length || members.some((member) => !member.variant)) {
+            await removeLine(line).then(added).catch(() => undefined);
+            toast("Este combo ya no está disponible: lo sacamos de tu carrito.");
+            continue;
+          }
+          let parsed;
+          try {
+            parsed = await addLines(members.map((member) => ({ id: member.variant.external_id, quantity })));
+          } catch {
+            await removeLine(line).then(added).catch(() => undefined);
+            toast("Un producto del combo no tiene stock: sacamos el combo de tu carrito.");
+            continue;
+          }
+          try {
+            parsed = await removeLine(line);
+          } catch {}
+          await added(parsed);
+          // Una señal por producto, todas en el mismo envío: el combo se tomó.
+          for (const member of members) {
+            signals?.addToCart(decision, member.result, { variantId: member.variant.variant_id, position: member.result.position, quantity });
+          }
+          crossup.flush();
+          // En modo `code`, el descuento del combo es un código para este carrito, por las unidades del combo.
+          await takeOffer(decision, { quantity: members.length * quantity });
+        }
+      } finally {
+        expanding = false;
+      }
+    };
+    listeners.add(() => {
+      expandAnchors();
+    });
+    expandAnchors();
+
     // ── Combos, como en Tiendanube: una vista previa con la imagen del combo —la tarjeta de la home, la
     // de la ficha— y, al tocarla, un popup con los productos, sus atributos y el botón. Al agregar al
     // carrito, el popup se abre solo. La imagen y el copy los arma la tienda en el panel de CrossUp
@@ -1938,6 +2050,8 @@
         if (Date.now() < ownAddUntil || document.querySelector(".cu-modal")) return;
         const product = event.detail?.product;
         const line = Array.isArray(product?.items) ? product.items[0] : product;
+        // El producto de un combo no dispara el popup: se cambia por sus productos (ADR 0035).
+        if (isAnchorLine(line)) return;
         const hold = holdDrawer();
         // Si la decisión tarda, el carrito lateral se abre igual y el popup no sale.
         const timer = setTimeout(() => hold.release(true), Number(cfg.popupTimeout) || 3000);

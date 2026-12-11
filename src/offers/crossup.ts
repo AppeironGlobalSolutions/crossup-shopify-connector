@@ -1,6 +1,6 @@
 import type { CrossupConfig } from "../config";
 import type { FetchLike } from "../shopify/token";
-import type { OfferDiscount, OfferDiscountMode, OfferKind } from "./protocol";
+import type { OfferDiscount, OfferDiscountMode, OfferKind, OfferProductPayload } from "./protocol";
 
 /**
  * Las tres llamadas del conector a CrossUp para los descuentos, con el token
@@ -89,6 +89,57 @@ export async function reportOfferDiscount(
     config,
     "PUT",
     `/offer-discounts/${wanted.offer_kind}/${encodeURIComponent(wanted.offer_id)}/provider-refs`,
+    report,
+    fetchImpl,
+  );
+}
+
+// ───────────────────── El producto de una oferta (ADR 0035) ─────────────────────
+
+/** Un producto de combo que la tienda tiene que tener, como lo guarda CrossUp. */
+export interface WantedProduct {
+  offer_kind: "bundle";
+  offer_id: string;
+  sku: string;
+  product: Omit<OfferProductPayload, "sku">;
+  /**
+   * `synced`: tiene que estar como dice `product`. `failed`: el último pedido no
+   * llegó (lo que haya sigue como estaba): la red lo reintenta. `removing`: tiene
+   * que salir (archivado).
+   */
+  state: "synced" | "failed" | "removing";
+  provider_refs: string[];
+  product_id?: string;
+  variant_id?: string;
+}
+
+export interface ProductRefsReport {
+  state: "synced" | "removed" | "failed";
+  provider_refs: string[];
+  product_id?: string;
+  variant_id?: string;
+  error?: string;
+}
+
+export async function listWantedProducts(
+  config: CrossupConfig,
+  fetchImpl: FetchLike = fetch,
+): Promise<WantedProduct[]> {
+  const response = await call(config, "GET", "/offer-products", undefined, fetchImpl);
+  const body = (await response.json()) as { offer_products?: WantedProduct[] };
+  return body.offer_products ?? [];
+}
+
+export async function reportOfferProduct(
+  config: CrossupConfig,
+  wanted: Pick<WantedProduct, "offer_kind" | "offer_id">,
+  report: ProductRefsReport,
+  fetchImpl: FetchLike = fetch,
+): Promise<void> {
+  await call(
+    config,
+    "PUT",
+    `/offer-products/${wanted.offer_kind}/${encodeURIComponent(wanted.offer_id)}/provider-refs`,
     report,
     fetchImpl,
   );

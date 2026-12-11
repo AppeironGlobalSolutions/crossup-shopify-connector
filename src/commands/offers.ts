@@ -1,6 +1,8 @@
 import { crossupConfig, offersConfig } from "../config";
-import { listWantedDiscounts, registerOfferEndpoint } from "../offers/crossup";
+import { listWantedDiscounts, listWantedProducts, registerOfferEndpoint } from "../offers/crossup";
+import { taggedOfferProducts } from "../offers/products";
 import { describeSummary, reconcileOfferDiscounts } from "../offers/reconcile";
+import { describeProductSummary, reconcileOfferProducts } from "../offers/reconcile-products";
 import { taggedCodes, taggedDiscounts } from "../offers/shopify";
 import type { Deps } from "./deps";
 
@@ -44,6 +46,12 @@ export async function offers(deps: Deps, flags: OffersFlags): Promise<void> {
     );
     deps.log(`En Shopify, automáticos con la etiqueta crossup: ${tagged.length}`);
     deps.log(`En Shopify, códigos de un solo uso (crossup-code): ${codes.length}`);
+    // El combo como producto de la tienda (ADR 0035 de SalesPilot).
+    const products = await listWantedProducts(crossup).catch(() => []);
+    const productsInStore = await taggedOfferProducts(deps.admin).catch(() => []);
+    deps.log(
+      `Combos como producto: CrossUp pide ${products.length}, en Shopify hay ${productsInStore.length} sin archivar`,
+    );
     deps.log("Con --apply se registra la URL y se corre la red.");
     return;
   }
@@ -57,6 +65,15 @@ export async function offers(deps: Deps, flags: OffersFlags): Promise<void> {
   deps.log(
     describeSummary(
       await reconcileOfferDiscounts({ admin: deps.admin, crossup, mode: config.mode }),
+    ),
+  );
+  deps.log(
+    describeProductSummary(
+      await reconcileOfferProducts({
+        admin: deps.admin,
+        crossup,
+        publicationId: config.publicationId,
+      }),
     ),
   );
 }

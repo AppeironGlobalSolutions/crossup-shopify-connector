@@ -2,6 +2,7 @@ import type { ObservationEntity, ObservationInput, ObserveResult } from "@crossu
 import { type CatalogContext, toAvailability, toTaxonomyNode } from "../mapping/catalog";
 import { numericId } from "../mapping/ids";
 import { toOrder } from "../mapping/orders";
+import { isOfferProductSku, tagUnsplitOrder } from "../offers/products";
 import type { ShopifyAdmin } from "../shopify/admin";
 import {
   COLLECTION_BY_ID,
@@ -10,7 +11,13 @@ import {
   VARIANT_BY_INVENTORY_ITEM,
 } from "../shopify/queries";
 import type { CollectionNode, OrderNode, ProductNode, VariantWithProduct } from "../shopify/types";
-import { completeOrderLines, deletion, mapCatalog, toObservation } from "../sync";
+import {
+  completeOrderLines,
+  deletion,
+  isOfferProductNode,
+  mapCatalog,
+  toObservation,
+} from "../sync";
 
 /**
  * Lo que hace el conector con cada aviso: relee el recurso por GraphQL y lo
@@ -122,6 +129,9 @@ async function product(topic: string, id: string, deps: WebhookDeps): Promise<We
   if (!data.product) {
     return send(topic, id, "delete", [deletion("item", id)], deps, "ya no está en Shopify");
   }
+  // El producto de un combo de CrossUp (ADR 0035 de SalesPilot) no es catálogo.
+  if (isOfferProductNode(data.product))
+    return ignored(topic, id, "es el producto de un combo de CrossUp");
   const mapping = mapCatalog({ products: [data.product], collections: [] }, deps.ctx);
   const [item] = mapping.items;
   if (!item) return ignored(topic, id, "el producto no tiene un id numérico");
@@ -150,6 +160,9 @@ async function inventory(
   if (!variant) return ignored(topic, itemId, "el ítem de inventario no tiene variante");
   const variantId = numericId(variant.id, "ProductVariant");
   if (!variantId) return ignored(topic, itemId, "la variante no tiene un id numérico");
+  if (isOfferProductSku(variant.sku)) {
+    return ignored(topic, itemId, "es el producto de un combo de CrossUp");
+  }
   return send(
     topic,
     itemId,
@@ -186,9 +199,20 @@ async function order(topic: string, id: string, deps: WebhookDeps): Promise<Webh
   });
   if (!data.order) return ignored(topic, id, "la orden no está en Shopify");
   if (data.order.lineItems.pageInfo.hasNextPage) await completeOrderLines(deps.admin, data.order);
+  // Una orden que se pagó con el SKU de un combo sin desarmar (ADR 0035 §9 B de
+  // SalesPilot): se marca para que la tienda despache los productos a mano.
+  let note: string | undefined;
+  if (
+    topic === "orders/create" &&
+    data.order.lineItems.nodes.some((line) => isOfferProductSku(line.sku))
+  ) {
+    note = (await tagUnsplitOrder(deps.admin, data.order.id))
+      ? "combo sin desarmar: orden marcada"
+      : "combo sin desarmar: no se pudo marcar la orden";
+  }
   const mapped = toOrder(data.order, { currency: deps.ctx.currency });
   if (!mapped) return ignored(topic, id, "la orden no tiene un id numérico");
-  return send(topic, id, "upsert", [toObservation("order", mapped)], deps);
+  return send(topic, id, "upsert", [toObservation("order", mapped)], deps, note);
 }
 
 async function remove(
