@@ -297,6 +297,21 @@ export interface ProductOptions {
   publicationId?: string;
 }
 
+/**
+ * Si la imagen ya está en la tienda (el CDN de Shopify), Shopify no la copia: el
+ * producto del combo pasa a usar el mismo archivo que el producto de la tienda.
+ * Un `alt` ahí le cambiaría el texto a esa foto en todos los productos que la
+ * usan (pasó en Verden el 11-dic), así que esas imágenes van sin `alt`.
+ */
+export function storeHostedImage(url: string): boolean {
+  try {
+    const { hostname, pathname } = new URL(url);
+    return /(^|\.)cdn\.shopify\.com$/i.test(hostname) || pathname.startsWith("/cdn/shop/");
+  } catch {
+    return false;
+  }
+}
+
 /** El input de `productSet` para el pedido. Exportado para testearlo. */
 export function productSetInput(
   event: OfferProductEvent,
@@ -345,7 +360,7 @@ export function productSetInput(
           files: images.map((originalSource) => ({
             originalSource,
             contentType: "IMAGE",
-            alt: product.title ?? "",
+            ...(storeHostedImage(originalSource) ? {} : { alt: product.title ?? "" }),
           })),
         }
       : {}),
