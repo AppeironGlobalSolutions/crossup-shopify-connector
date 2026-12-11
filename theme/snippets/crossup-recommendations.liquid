@@ -1460,6 +1460,40 @@
       if (!response.ok || parsed?.status || !Array.isArray(parsed?.items)) throw new Error(`cart/update ${response.status}`);
       return parsed;
     };
+    // El carrito quieto: otra app (en Verden, la del regalo) lo escribe por su cuenta justo después de
+    // que se agrega algo. Se espera a que dos lecturas seguidas den lo mismo, hasta unos segundos.
+    const signatureOf = (cart) => cart.items.map((item) => `${item.key}:${item.quantity}`).join("|");
+    const quietCart = async () => {
+      let previous = await readCart();
+      for (let attempt = 0; attempt < 6; attempt += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        const current = await readCart();
+        if (signatureOf(current) === signatureOf(previous)) return current;
+        previous = current;
+      }
+      return previous;
+    };
+    const lackingOf = (items, members) =>
+      members.filter((member) => !items.some((item) => String(item.variant_id) === String(member.variant.external_id)));
+    // Las secciones del tema con el carrito como quedó, para repintar el carrito lateral.
+    const themeRefresh = async () => {
+      const sections = themeSections();
+      try {
+        const response = await fetch(`${cfg.root}cart/update.js`, {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify(sections.length > 0 ? { sections: sections.join(","), sections_url: window.location.pathname } : {}),
+        });
+        const parsed = await response.json().catch(() => ({}));
+        return response.ok && Array.isArray(parsed?.items) ? parsed : null;
+      } catch {
+        return null;
+      }
+    };
+    // Cuándo se cambió cada combo en esta página: si su línea vuelve enseguida (otra app que repone un
+    // carrito viejo), sólo se saca, sin volver a sumar sus productos.
+    const swappedAt = new Map();
     // Termina el canje anotado en el carrito, el de recién o el que cortó una recarga.
     let settling = false;
     const settlePending = async () => {
@@ -1507,8 +1541,14 @@
         // Manda el carrito de la tienda, no el del último evento: otra app (un regalo, el carrito
         // lateral) puede publicar uno viejo, todavía con la línea del combo que ya se cambió. Con
         // ese, el combo se agregaba dos veces.
-        state.cart = await readCart();
+        state.cart = await quietCart();
         for (const line of state.cart.items.filter(isAnchorLine)) {
+          // La línea de un combo que se cambió hace menos de un minuto volvió por otra app: sus productos
+          // ya entraron, así que sólo sale.
+          if (Date.now() - (swappedAt.get(String(line.sku)) ?? 0) < 60000) {
+            await removeLine(line).then(added).catch(() => undefined);
+            continue;
+          }
           const quantity = Math.max(1, Number(line.quantity) || 1);
           const answer = await anchorDecision(String(line.sku));
           // Sin respuesta (la API caída, la red) la línea queda: el próximo cambio del carrito reintenta.
@@ -1533,13 +1573,27 @@
             // No se pudo cambiar: la línea queda como estaba y el próximo cambio del carrito reintenta.
             continue;
           }
-          state.cart = fromRaw(parsed);
-          const missing = members.some((member) => !parsed.items.some((item) => String(item.variant_id) === String(member.variant.external_id)));
-          publishCart(parsed, parsed.sections);
+          swappedAt.set(String(line.sku), Date.now());
+          // Otra app puede escribir el carrito al mismo tiempo y pisar el cambio: se repone lo que falte.
+          // La línea del combo ya salió, así que reponer no lo duplica.
+          let lacking = lackingOf(parsed.items, members);
+          for (let attempt = 0; attempt < 4 && lacking.length > 0; attempt += 1) {
+            await new Promise((resolve) => setTimeout(resolve, 700));
+            const fresh = await readCart();
+            lacking = lackingOf(fresh.items, members);
+            if (lacking.length === 0) break;
+            try {
+              await addLines(lacking.map((member) => ({ id: member.variant.external_id, quantity })));
+            } catch {}
+            lacking = lackingOf((await readCart()).items, members);
+          }
+          const shown = (await themeRefresh()) ?? parsed;
+          state.cart = fromRaw(shown);
+          publishCart(shown, shown.sections);
           tell("crossup");
-          if (missing) {
+          if (lacking.length > 0) {
             if (pending) await writeAttributes({ [PENDING_ATTRIBUTE]: "" });
-            toast("Un producto del combo se quedó sin stock: sumamos el resto, sin el descuento del combo.");
+            toast("No pudimos sumar todos los productos del combo: revisá tu carrito.");
             continue;
           }
           // Una señal por producto, todas en el mismo envío: el combo se tomó.
