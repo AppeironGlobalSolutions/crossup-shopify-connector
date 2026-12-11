@@ -4,6 +4,7 @@ import { ensureWebhooks } from "../commands/webhooks";
 import { crossupConfig, offersConfig, webhookConfig } from "../config";
 import { registerOfferEndpoint } from "../offers/crossup";
 import { describeSummary, reconcileOfferDiscounts } from "../offers/reconcile";
+import { describeProductSummary, reconcileOfferProducts } from "../offers/reconcile-products";
 import { changesSince, ordersSince } from "./cron";
 import { type CronRequest, type CronResponse, runCron } from "./run";
 
@@ -48,6 +49,18 @@ export default function handler(req: CronRequest, res: CronResponse): Promise<vo
           `Descuentos: no se pudieron revisar (${error instanceof Error ? error.message : error})`,
         ),
       );
+      // El combo como producto de la tienda (ADR 0035 de SalesPilot): la misma red.
+      await reconcileOfferProducts({
+        admin: deps.admin,
+        crossup,
+        publicationId: offers.publicationId,
+      })
+        .then((summary) => deps.log(describeProductSummary(summary)))
+        .catch((error: unknown) =>
+          deps.log(
+            `Combos como producto: no se pudieron revisar (${error instanceof Error ? error.message : error})`,
+          ),
+        );
     }
   });
 }

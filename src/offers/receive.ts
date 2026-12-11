@@ -1,10 +1,14 @@
 import type { ShopifyAdmin } from "../shopify/admin";
 import { asOfferError, OfferError } from "./errors";
+import { archiveOfferProducts, findOfferProduct, upsertOfferProduct } from "./products";
 import {
+  isProductEvent,
   MAX_OFFER_BODY_BYTES,
   type OfferDiscountEvent,
   type OfferDiscountMode,
+  type OfferProductEvent,
   parseEvent,
+  parseProductEvent,
   SIGNATURE_HEADER,
   verifySignature,
 } from "./protocol";
@@ -44,6 +48,8 @@ export interface OfferDeps {
   connectionId: string;
   /** `CROSSUP_OFFERS_MODE`: `code` (por defecto) o `automatic`. */
   mode?: OfferDiscountMode;
+  /** `SHOPIFY_ONLINE_STORE_PUBLICATION_ID`, para publicar el producto de un combo (ADR 0035). */
+  publicationId?: string;
   now?: () => Date;
 }
 
@@ -74,12 +80,15 @@ export async function handleOfferRequest(
       new OfferError("invalid_signature", "La firma no corresponde a tu secreto o venció."),
     );
   }
-  let parsed: OfferDiscountEvent | string;
+  let raw: unknown;
   try {
-    parsed = parseEvent(JSON.parse(new TextDecoder().decode(request.rawBody)));
+    raw = JSON.parse(new TextDecoder().decode(request.rawBody));
   } catch {
-    parsed = "el cuerpo no es JSON";
+    return failure(new OfferError("invalid_event", "el cuerpo no es JSON"));
   }
+  // El producto de un combo (ADR 0035) viaja por el mismo canal, con su propio evento.
+  if (isProductEvent(raw)) return handleProductEvent(parseProductEvent(raw), deps);
+  const parsed: OfferDiscountEvent | string = parseEvent(raw);
   if (typeof parsed === "string") return failure(new OfferError("invalid_event", parsed));
   if (parsed.connection_id !== deps.connectionId) {
     return failure(new OfferError("invalid_event", "El aviso es de otra conexión."));
@@ -112,6 +121,40 @@ export async function handleOfferRequest(
     }
     const refs = await upsertOfferDiscount(deps.admin, parsed, now);
     return { status: 200, body: { provider_refs: refs, mode } };
+  } catch (error) {
+    return failure(asOfferError(error));
+  }
+}
+
+/**
+ * El aviso de producto (ADR 0035 de SalesPilot): crea o cambia el producto del
+ * combo y contesta `200 {provider_refs, product_id, variant_id}`, o lo archiva
+ * y contesta `200 {provider_refs: []}`.
+ */
+async function handleProductEvent(
+  parsed: OfferProductEvent | string,
+  deps: OfferDeps,
+): Promise<OfferResponse> {
+  if (typeof parsed === "string") return failure(new OfferError("invalid_event", parsed));
+  if (parsed.connection_id !== deps.connectionId) {
+    return failure(new OfferError("invalid_event", "El aviso es de otra conexión."));
+  }
+  try {
+    if (parsed.event === "offer_product.remove") {
+      // Sin ids (un alta cuya respuesta no llegó), se busca por el SKU.
+      const refs =
+        parsed.provider_refs.length > 0
+          ? parsed.provider_refs
+          : [(await findOfferProduct(deps.admin, [], parsed.product.sku))?.gid ?? ""].filter(
+              Boolean,
+            );
+      await archiveOfferProducts(deps.admin, refs);
+      return { status: 200, body: { provider_refs: [] } };
+    }
+    const saved = await upsertOfferProduct(deps.admin, parsed, {
+      publicationId: deps.publicationId,
+    });
+    return { status: 200, body: { ...saved } };
   } catch (error) {
     return failure(asOfferError(error));
   }

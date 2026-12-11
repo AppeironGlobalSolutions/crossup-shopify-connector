@@ -480,6 +480,56 @@ la oferta o no.
 - **La firma vence a los 5 minutos** y se calcula sobre el cuerpo crudo: el
   receptor no lee nada antes de verificarla.
 
+## 9 · El combo como producto de la tienda (opcional)
+
+Un combo puede tener su propio producto en una colección de tu tienda, como
+cualquier otro (ADR 0035 de SalesPilot). En el panel de CrossUp, en el paso 5
+del combo, prendés «Asignar a una colección» y elegís la colección. Al guardar,
+CrossUp le avisa al conector por el mismo canal de los descuentos
+(`offer_product.upsert`) y el conector:
+
+- crea o cambia un producto con una sola variante y SKU `CROSSUP-<id del
+  combo>`, sin control de stock;
+- le pone el precio del combo completo: con el descuento aplicado si el
+  descuento ya está en Shopify, y la suma sin descuento como precio de
+  comparación;
+- lo suma a la colección: por la colección si es manual, o con la etiqueta de
+  su regla si es automática por «etiqueta igual a»;
+- lo publica en la tienda online, o lo deja como borrador si el combo hoy no se
+  puede armar entero (un producto sin stock, por ejemplo);
+- le pone las etiquetas `crossup` y `crossup-bundle-<id>`, y el metacampo
+  `crossup.bundle` con los productos del combo.
+
+Cuando el comprador lo agrega al carrito, desde la colección, su ficha o donde
+sea, el snippet cambia esa línea por los productos del combo, con la señal y el
+código de descuento de un combo de la home. Si el combo ya no se puede armar,
+la línea sale del carrito con un aviso. Apagar el combo o sacarle la colección
+archiva el producto: no se borra, porque puede estar en órdenes viejas.
+
+**Cómo se prende**
+
+1. Los descuentos de las ofertas, prendidos (sección 8).
+2. En tu app de Shopify, sumá los scopes `write_products` y
+   `write_publications` (cada uno trae su lectura), y aprobalos en tu tienda.
+   `write_orders` es opcional: con él, el conector marca las órdenes que se
+   pagaron con el producto del combo sin desarmar (ver abajo).
+3. Si tu tienda online no se llama «Online Store» o «Tienda online»,
+   `SHOPIFY_ONLINE_STORE_PUBLICATION_ID` con el GID de su publicación.
+
+**Lo que conviene saber**
+
+- **No lo edites en Shopify.** El panel de CrossUp es la fuente: la corrida de
+  cada hora vuelve a dejar el producto como lo pide CrossUp, y archiva un
+  producto con la etiqueta `crossup-bundle-…` que ningún combo reclama.
+- **Las imágenes se suben al crearlo.** Si el producto ya tiene imágenes, el
+  conector no las cambia.
+- **El producto no entra al catálogo de CrossUp:** no se recomienda como un
+  producto más.
+- **Si el snippet no corre** (el comprador llega al checkout sin pasar por la
+  tienda, o el tema no tiene el snippet), la orden sale con el SKU del combo
+  sin desarmar. El conector le pone la etiqueta `crossup-combo-sin-desarmar`
+  y la tienda despacha los productos del metacampo `crossup.bundle` a mano.
+
 ## Cómo se ata la venta
 
 El snippet manda el token del carrito de Shopify como `cartId`, sin la parte
@@ -510,6 +560,7 @@ sin su permiso no sale la señal que la ata.
 | `CROSSUP_OFFERS_SECRET` | Con qué te firma CrossUp los avisos de descuento: prende los descuentos (secreta) | apagado |
 | `CROSSUP_OFFERS_URL` | La URL del receptor de descuentos, si no es la de producción de Vercel | `https://<dominio de producción>/api/crossup/offers` |
 | `CROSSUP_OFFERS_MODE` | `code`: un código de un solo uso para quien toma la oferta. `automatic`: un descuento automático para cualquiera | `code` |
+| `SHOPIFY_ONLINE_STORE_PUBLICATION_ID` | El GID de la publicación de tu tienda online, para el producto de un combo (sección 9) | se busca por nombre |
 
 ## Lo que manda
 
@@ -543,7 +594,9 @@ needs a Pro team), load the full catalog and the last year of orders once with
 `mode: 'native'` it takes the place of the theme's related products and uses
 the theme's own cards. Optional: set `SHOPIFY_WEBHOOKS=on` and the hourly run
 registers Shopify webhooks, so changes arrive in seconds instead of within the
-hour. Full guide:
+hour. A bundle can also live as a product in one of your collections (section
+9: `write_products` and `write_publications`); the snippet swaps it for the
+bundle's products in the cart. Full guide:
 [docs.crossup.ai · Your Shopify store](https://docs.crossup.ai/en/conectores/tienda-shopify).
 
 ## Licencia

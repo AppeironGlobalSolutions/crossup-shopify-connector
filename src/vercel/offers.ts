@@ -59,6 +59,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
   let secret: string;
   let connectionId: string;
   let mode: OffersMode;
+  let publicationId: string | undefined;
   try {
     const offers = offersConfig();
     if (!offers.enabled || !offers.secret) {
@@ -67,6 +68,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     }
     secret = offers.secret;
     mode = offers.mode;
+    publicationId = offers.publicationId;
     connectionId = crossupConfig().connectionId;
   } catch (error) {
     console.error(`descuentos: configuración incompleta: ${(error as Error).message}`);
@@ -82,7 +84,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
   try {
     const result = await handleOfferRequest(
       { method: req.method ?? "GET", headers: headersOf(req), rawBody },
-      { admin: await admin(), secret, connectionId, mode },
+      { admin: await admin(), secret, connectionId, mode, publicationId },
     );
     // En el 200 de un `offer_discount.code`, `code` es el código de descuento
     // del comprador: no va al log. Sólo se loguea el código de un error.

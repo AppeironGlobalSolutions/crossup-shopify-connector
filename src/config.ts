@@ -127,6 +127,12 @@ export interface OffersConfig {
   secret?: string;
   /** A dónde te avisa CrossUp. */
   url?: string;
+  /**
+   * `SHOPIFY_ONLINE_STORE_PUBLICATION_ID` (ADR 0035 de SalesPilot): la
+   * publicación de la tienda online donde se publica el producto de un combo.
+   * Sin ella se busca por nombre («Online Store», «Tienda online»).
+   */
+  publicationId?: string;
 }
 
 /**
@@ -158,5 +164,12 @@ export function offersConfig(env: Env = process.env): OffersConfig {
   ) {
     throw new Error("CROSSUP_OFFERS_URL tiene que ser una URL https://… completa.");
   }
-  return url ? { enabled: true, mode, secret, url } : { enabled: true, mode, secret };
+  const publicationId = env.SHOPIFY_ONLINE_STORE_PUBLICATION_ID?.trim() || undefined;
+  return {
+    enabled: true,
+    mode,
+    secret,
+    ...(url ? { url } : {}),
+    ...(publicationId ? { publicationId } : {}),
+  };
 }

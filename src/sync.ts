@@ -9,6 +9,7 @@ import type {
 import { validate } from "@crossup/connector";
 import type { CatalogContext, Mapped } from "./mapping/catalog";
 import { toAvailability, toItem, toTaxonomyNode, toVariant } from "./mapping/catalog";
+import { BUNDLE_PRODUCT_TAG_PREFIX, isOfferProductSku } from "./offers/products";
 import type { ShopifyAdmin } from "./shopify/admin";
 import {
   COLLECTIONS_PAGE,
@@ -124,6 +125,12 @@ export function mapCatalog(catalog: Catalog, ctx: CatalogContext): CatalogMappin
     else mapping.skipped.collections++;
   }
   for (const product of catalog.products) {
+    // El producto de un combo de CrossUp (ADR 0035 de SalesPilot) no es catálogo:
+    // si entrara, CrossUp lo recomendaría como un producto más.
+    if (isOfferProductNode(product)) {
+      mapping.skipped.products++;
+      continue;
+    }
     const item = toItem(product, ctx);
     if (!item) {
       mapping.skipped.products++;
@@ -241,4 +248,14 @@ export function toObservation(
 /** La baja de una entidad: sin documento. SalesPilot arrastra variantes y stock de un ítem. */
 export function deletion(entity: ObservationEntity, externalId: string): ObservationInput {
   return { entity, external_id: externalId, operation: "delete" } as ObservationInput;
+}
+
+/**
+ * Si el producto es el de un combo de CrossUp (ADR 0035 de SalesPilot): lo
+ * creó el conector, con la etiqueta `crossup-bundle-<id>` y el SKU
+ * `CROSSUP-<id>`.
+ */
+export function isOfferProductNode(product: ProductNode): boolean {
+  if ((product.tags ?? []).some((tag) => tag.startsWith(BUNDLE_PRODUCT_TAG_PREFIX))) return true;
+  return (product.variants?.nodes ?? []).some((variant) => isOfferProductSku(variant.sku));
 }
