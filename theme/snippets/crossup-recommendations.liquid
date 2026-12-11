@@ -718,6 +718,9 @@
   // una variante con este SKU. `cart.js` trae el SKU de cada línea, no sus etiquetas.
   const ANCHOR_SKU = /^CROSSUP-[A-Za-z0-9_-]{1,64}$/;
   const isAnchorLine = (line) => ANCHOR_SKU.test(String(line?.sku ?? ""));
+  // El canje del descuento que quedó pendiente después de cambiar la línea del combo, anotado en el
+  // carrito («<decision_id>|<unidades>»): si la página se recarga en el medio, se termina al volver.
+  const PENDING_ATTRIBUTE = "_cu_combo";
   const isCombo = (decision) => (decision?.results ?? []).some((result) => (result.reason_codes ?? []).includes(COMBO_REASON));
   // Los productos del combo: el de la ficha («this»), los que ya están en el carrito («cart») y los
   // que se pueden sumar («pick»). Lo que no se puede comprar queda afuera. Sin dos productos, o sin
@@ -890,13 +893,29 @@
     // Después de agregar se pide un código de un solo uso para este carrito y se suma a los que ya
     // tenga. Si algo falla, lo agregado queda igual, sin descuento. Devuelve si quedó aplicado.
     const redeemed = new Set();
-    const applyDiscountCode = async (code) => {
+    // `attributes`, si viene, se guarda con el código en el mismo pedido (cierra el canje pendiente).
+    const writeAttributes = async (attributes) => {
+      try {
+        const response = await fetch(`${cfg.root}cart/update.js`, {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify({ attributes }),
+        });
+        const parsed = await response.json().catch(() => ({}));
+        if (response.ok && Array.isArray(parsed?.items)) state.cart = fromRaw(parsed);
+      } catch {}
+    };
+    const applyDiscountCode = async (code, attributes) => {
       const current = await readCart();
       const codes = (current.raw?.discount_codes ?? []).map((entry) => String(entry?.code ?? "")).filter(Boolean);
-      if (codes.some((existing) => existing.toUpperCase() === code.toUpperCase())) return true;
+      if (codes.some((existing) => existing.toUpperCase() === code.toUpperCase())) {
+        if (attributes) await writeAttributes(attributes);
+        return true;
+      }
       // `/cart/update.js` con `discount` deja la lista que recibe: van los de antes y el nuevo.
       const sections = themeSections();
-      const body = { discount: [...codes, code].join(",") };
+      const body = { discount: [...codes, code].join(","), ...(attributes ? { attributes } : {}) };
       if (sections.length > 0) {
         body.sections = sections.join(",");
         body.sections_url = window.location.pathname;
@@ -930,7 +949,9 @@
       if (!(Number(quantity) >= 2)) return false;
       return redeem(decision, { quantity, offerKind: "volume" });
     };
-    const redeem = async (decision, { quantity, offerKind } = {}) => {
+    // `clear`: el atributo del canje pendiente, que se borra cuando CrossUp contesta (con código o
+    // con un no definitivo). Si no contesta (la red, un 5xx, un 429), queda para el próximo intento.
+    const redeem = async (decision, { quantity, offerKind, clear } = {}) => {
       if (!state.cart.token) state.cart = await readCart();
       const cartId = state.cart.token;
       if (!cartId) return false;
@@ -955,12 +976,14 @@
         });
         const parsed = response.ok ? await response.json().catch(() => null) : null;
         const code = typeof parsed?.code === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(parsed.code) ? parsed.code : "";
+        const done = clear ? { [clear]: "" } : undefined;
         // Sin código no hay descuento para este carrito; otro agregado puede volver a pedirlo.
         if (!code) {
           redeemed.delete(once);
+          if (done && response.status < 500 && response.status !== 429) await writeAttributes(done);
           return false;
         }
-        return await applyDiscountCode(code);
+        return await applyDiscountCode(code, done);
       } catch {
         redeemed.delete(once);
         return false;
@@ -968,7 +991,7 @@
         clearTimeout(timer);
       }
     };
-    return { consent, state, crossup, signals, resolveItem, canonicalCart, decide, takeOffer, takeVolume };
+    return { consent, state, crossup, signals, resolveItem, canonicalCart, decide, takeOffer, takeVolume, redeem, writeAttributes };
   };
 
   // ───────────────────────── Los momentos ─────────────────────────
@@ -1342,7 +1365,7 @@
     const once = homeHere ? "__crossupHomeHere" : "__crossupMoments";
     if (window[once]) return;
     window[once] = true;
-    const { consent, state, crossup, signals, resolveItem, canonicalCart, decide, takeOffer, takeVolume } = await boot();
+    const { consent, state, crossup, signals, resolveItem, canonicalCart, decide, takeOffer, takeVolume, redeem, writeAttributes } = await boot();
     const placement = (name) => `${cfg.placement || "shopify"}-${name}`;
 
     // Quién escucha los cambios del carrito: cada momento saca lo que ya está adentro.
@@ -1409,6 +1432,51 @@
       if (!response.ok || parsed?.status) throw new Error(`cart/change ${response.status}`);
       return parsed;
     };
+    // El cambio en un solo pedido a la tienda (`/cart/update.js`): sale la línea del combo, entran sus
+    // productos y, si el combo tiene código, queda anotado el canje. Una app que recarga la página al
+    // cambiar el carrito (en Verden, la del regalo al pasar un monto) no lo puede cortar a la mitad.
+    const swapLine = async (line, members, quantity, pending) => {
+      ownAddUntil = Date.now() + 4000;
+      const updates = { [String(line.key)]: 0 };
+      for (const member of members) {
+        const id = String(member.variant.external_id);
+        const present = state.cart.items.find((item) => String(item.variant_id) === id && !isAnchorLine(item));
+        const target = present ? String(present.key) : id;
+        updates[target] = (updates[target] ?? (present ? Number(present.quantity) || 0 : 0)) + quantity;
+      }
+      const sections = themeSections();
+      const body = { updates, ...(pending ? { attributes: { [PENDING_ATTRIBUTE]: pending } } : {}) };
+      if (sections.length > 0) {
+        body.sections = sections.join(",");
+        body.sections_url = window.location.pathname;
+      }
+      const response = await fetch(`${cfg.root}cart/update.js`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify(body),
+      });
+      const parsed = await response.json().catch(() => ({}));
+      if (!response.ok || parsed?.status || !Array.isArray(parsed?.items)) throw new Error(`cart/update ${response.status}`);
+      return parsed;
+    };
+    // Termina el canje anotado en el carrito, el de recién o el que cortó una recarga.
+    let settling = false;
+    const settlePending = async () => {
+      const pending = String(state.cart.raw?.attributes?.[PENDING_ATTRIBUTE] ?? "");
+      if (settling || !pending) return;
+      settling = true;
+      try {
+        const [decisionId, units] = pending.split("|");
+        if (!/^dec_[A-Za-z0-9_-]{1,64}$/.test(decisionId ?? "")) {
+          await writeAttributes({ [PENDING_ATTRIBUTE]: "" });
+          return;
+        }
+        await redeem({ decision_id: decisionId }, { quantity: Number(units) || undefined, clear: PENDING_ATTRIBUTE });
+      } finally {
+        settling = false;
+      }
+    };
     const anchorDecision = async (sku) => {
       if (!cfg.key || !cfg.connection) return null;
       const controller = typeof AbortController === "function" ? new AbortController() : null;
@@ -1454,30 +1522,32 @@
             toast("Este combo ya no está disponible: lo sacamos de tu carrito.");
             continue;
           }
-          // Primero sale la línea del combo y después entran sus productos. Si no se puede sacar, no
-          // se agrega nada (el próximo cambio del carrito reintenta): el combo nunca queda dos veces.
-          let removed;
-          try {
-            removed = await removeLine(line);
-          } catch {
-            continue;
-          }
+          // En modo `code` el descuento del combo es un código para este carrito, por sus unidades: el
+          // canje queda anotado con el cambio y se termina enseguida (o al volver, si la página se recarga).
+          const offer = offerOf(decision);
+          const pending = offer?.mode === "code" && offer.type === "bundle" && decision.decision_id ? `${decision.decision_id}|${members.length * quantity}` : "";
           let parsed;
           try {
-            parsed = await addLines(members.map((member) => ({ id: member.variant.external_id, quantity })));
+            parsed = await swapLine(line, members, quantity, pending);
           } catch {
-            await added(removed);
-            toast("Un producto del combo no tiene stock: sacamos el combo de tu carrito.");
+            // No se pudo cambiar: la línea queda como estaba y el próximo cambio del carrito reintenta.
             continue;
           }
-          await added(parsed);
+          state.cart = fromRaw(parsed);
+          const missing = members.some((member) => !parsed.items.some((item) => String(item.variant_id) === String(member.variant.external_id)));
+          publishCart(parsed, parsed.sections);
+          tell("crossup");
+          if (missing) {
+            if (pending) await writeAttributes({ [PENDING_ATTRIBUTE]: "" });
+            toast("Un producto del combo se quedó sin stock: sumamos el resto, sin el descuento del combo.");
+            continue;
+          }
           // Una señal por producto, todas en el mismo envío: el combo se tomó.
           for (const member of members) {
             signals?.addToCart(decision, member.result, { variantId: member.variant.variant_id, position: member.result.position, quantity });
           }
           crossup.flush();
-          // En modo `code`, el descuento del combo es un código para este carrito, por las unidades del combo.
-          await takeOffer(decision, { quantity: members.length * quantity });
+          await settlePending();
         }
       } finally {
         expanding = false;
@@ -1486,7 +1556,7 @@
     listeners.add(() => {
       expandAnchors();
     });
-    expandAnchors();
+    expandAnchors().finally(() => settlePending());
 
     // ── Combos, como en Tiendanube: una vista previa con la imagen del combo —la tarjeta de la home, la
     // de la ficha— y, al tocarla, un popup con los productos, sus atributos y el botón. Al agregar al
