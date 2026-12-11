@@ -6,6 +6,8 @@ import {
   forgetOnlineStorePublication,
   isOfferProductSku,
   productFingerprint,
+  productSetInput,
+  storeHostedImage,
   UNSPLIT_ORDER_TAG,
 } from "../src/offers/products";
 import { type OfferProductEvent, parseProductEvent, sign } from "../src/offers/protocol";
@@ -615,5 +617,41 @@ describe("el catálogo y las órdenes (ADR 0035)", () => {
     });
     expect(config.publicationId).toBe("gid://shopify/Publication/9");
     expect(offersConfig({ CROSSUP_OFFERS_SECRET: SECRET }).publicationId).toBeUndefined();
+  });
+});
+
+describe("las fotos del combo", () => {
+  test("una foto que ya está en la tienda va sin alt: Shopify reusa el archivo y le pisaría el texto", () => {
+    const event = productEvent();
+    event.product.images = [
+      "https://cdn.shopify.com/s/files/1/0950/8198/8405/files/olla.png?v=1",
+      "https://verden.com.ar/cdn/shop/files/canasta.png",
+      "https://cdn.example.com/combo.png",
+    ];
+    const input = productSetInput(
+      event,
+      { mode: "manual", gid: "gid://shopify/Collection/1" },
+      undefined,
+      "f",
+    );
+    expect(input.files).toEqual([
+      {
+        originalSource: "https://cdn.shopify.com/s/files/1/0950/8198/8405/files/olla.png?v=1",
+        contentType: "IMAGE",
+      },
+      { originalSource: "https://verden.com.ar/cdn/shop/files/canasta.png", contentType: "IMAGE" },
+      {
+        originalSource: "https://cdn.example.com/combo.png",
+        contentType: "IMAGE",
+        alt: "Combo Cocina",
+      },
+    ]);
+  });
+
+  test("storeHostedImage reconoce el CDN de Shopify y nada más", () => {
+    expect(storeHostedImage("https://cdn.shopify.com/s/files/1/x.png")).toBe(true);
+    expect(storeHostedImage("https://tienda.com/cdn/shop/files/x.png")).toBe(true);
+    expect(storeHostedImage("https://storage.googleapis.com/crossup/x.png")).toBe(false);
+    expect(storeHostedImage("no es una url")).toBe(false);
   });
 });
