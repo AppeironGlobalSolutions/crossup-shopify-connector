@@ -719,8 +719,47 @@
   const ANCHOR_SKU = /^CROSSUP-[A-Za-z0-9_-]{1,64}$/;
   const isAnchorLine = (line) => ANCHOR_SKU.test(String(line?.sku ?? ""));
   // El canje del descuento que quedó pendiente después de cambiar la línea del combo, anotado en el
-  // carrito («<decision_id>|<unidades>»): si la página se recarga en el medio, se termina al volver.
+  // carrito («<decision_id>|<unidades>|<combos>|<id de producto>.<id de producto>…»): si la página se
+  // recarga en el medio, se termina al volver. Los dos últimos campos pueden faltar (formato viejo).
   const PENDING_ATTRIBUTE = "_cu_combo";
+  // Los códigos de combo que este navegador aplicó, por carrito, con los productos con los que se
+  // tomaron. El código de Shopify da el porcentaje si hay N unidades de esos productos, no una de cada
+  // uno: si el carrito deja de tener todos los productos del combo, el código sale; si vuelven, entra.
+  // Vencen con el código (6 h, `OfferCodeTTL` de SalesPilot).
+  const COMBO_CODES = "crossup:combo-codes";
+  const COMBO_CODE_TTL_MS = 6 * 60 * 60 * 1000;
+  const comboCodesOf = (token) => {
+    try {
+      const all = JSON.parse(localStorage.getItem(COMBO_CODES) || "{}");
+      const list = Array.isArray(all?.[token]) ? all[token] : [];
+      return list.filter(
+        (entry) => typeof entry?.code === "string" && entry.products && typeof entry.products === "object" && Number(entry.until) > Date.now(),
+      );
+    } catch {
+      return [];
+    }
+  };
+  const saveComboCodes = (token, list) => {
+    try {
+      const all = JSON.parse(localStorage.getItem(COMBO_CODES) || "{}");
+      const now = Date.now();
+      for (const key of Object.keys(all)) {
+        if (!Array.isArray(all[key]) || !all[key].some((entry) => Number(entry?.until) > now)) delete all[key];
+      }
+      if (list.length > 0) all[token] = list;
+      else delete all[token];
+      localStorage.setItem(COMBO_CODES, JSON.stringify(all));
+    } catch {}
+  };
+  // Los productos de un combo, para cuidar su código: { id de producto: unidades por combo }.
+  const comboGuard = (ids, perCombo = 1) => {
+    const products = {};
+    for (const id of ids) {
+      const key = String(id ?? "");
+      if (/^\d{1,20}$/.test(key)) products[key] = (products[key] ?? 0) + perCombo;
+    }
+    return Object.keys(products).length >= 2 ? products : null;
+  };
   const isCombo = (decision) => (decision?.results ?? []).some((result) => (result.reason_codes ?? []).includes(COMBO_REASON));
   // Los productos del combo: el de la ficha («this»), los que ya están en el carrito («cart») y los
   // que se pueden sumar («pick»). Lo que no se puede comprar queda afuera. Sin dos productos, o sin
@@ -934,13 +973,13 @@
       const applied = (parsed.discount_codes ?? []).find((entry) => String(entry?.code ?? "").toUpperCase() === code.toUpperCase());
       return applied?.applicable !== false;
     };
-    const takeOffer = async (decision, { quantity, result } = {}) => {
+    const takeOffer = async (decision, { quantity, result, guard } = {}) => {
       const offer = offerOf(decision);
       if (offer?.mode !== "code" || !decision?.decision_id || !cfg.key || !cfg.connection) return false;
       if (offer.type === "buy_x_get_y") {
         if (itemPercent(decision, result, state.cart.items.map((line) => line.product_id)) <= 0) return false;
       } else if (offer.type !== "bundle") return false;
-      return redeem(decision, { quantity });
+      return redeem(decision, { quantity, ...(offer.type === "bundle" && guard ? { guard } : {}) });
     };
     // El pack de la promo por cantidad de la ficha (ADR 0032): se canjea con `offer_kind: volume` y las
     // unidades del pack, y el código es de ese producto.
@@ -951,7 +990,8 @@
     };
     // `clear`: el atributo del canje pendiente, que se borra cuando CrossUp contesta (con código o
     // con un no definitivo). Si no contesta (la red, un 5xx, un 429), queda para el próximo intento.
-    const redeem = async (decision, { quantity, offerKind, clear } = {}) => {
+    // `guard`: los productos del combo ({ id: unidades }), para sacar el código si dejan de estar.
+    const redeem = async (decision, { quantity, offerKind, clear, guard } = {}) => {
       if (!state.cart.token) state.cart = await readCart();
       const cartId = state.cart.token;
       if (!cartId) return false;
@@ -983,7 +1023,12 @@
           if (done && response.status < 500 && response.status !== 429) await writeAttributes(done);
           return false;
         }
-        return await applyDiscountCode(code, done);
+        const applied = await applyDiscountCode(code, done);
+        if (applied && guard && !offerKind) {
+          const others = comboCodesOf(cartId).filter((entry) => entry.code.toUpperCase() !== code.toUpperCase());
+          saveComboCodes(cartId, [...others, { code, products: guard, until: Date.now() + COMBO_CODE_TTL_MS }]);
+        }
+        return applied;
       } catch {
         redeemed.delete(once);
         return false;
@@ -991,7 +1036,81 @@
         clearTimeout(timer);
       }
     };
-    return { consent, state, crossup, signals, resolveItem, canonicalCart, decide, takeOffer, takeVolume, redeem, writeAttributes };
+    // El código de un combo vale mientras el carrito tenga todos sus productos (ver COMBO_CODES). Con
+    // dos combos que comparten un producto, ese producto tiene que estar por los dos.
+    let guarding = false;
+    const guardComboCodes = async () => {
+      const token = state.cart.token;
+      if (guarding || !token) return;
+      const stored = comboCodesOf(token);
+      if (stored.length === 0) return;
+      guarding = true;
+      try {
+        const current = await readCart();
+        if (current.token !== token) return;
+        const codes = (current.raw?.discount_codes ?? []).map((entry) => String(entry?.code ?? "")).filter(Boolean);
+        const has = (code) => codes.some((existing) => existing.toUpperCase() === code.toUpperCase());
+        const units = new Map();
+        for (const line of current.items) {
+          if (isAnchorLine(line)) continue;
+          const id = String(line.product_id);
+          units.set(id, (units.get(id) ?? 0) + (Number(line.quantity) || 0));
+        }
+        const needed = new Map();
+        for (const entry of stored) {
+          if (!has(entry.code)) continue;
+          for (const [id, count] of Object.entries(entry.products)) needed.set(id, (needed.get(id) ?? 0) + (Number(count) || 1));
+        }
+        const complete = (entry) =>
+          Object.entries(entry.products).every(
+            ([id, count]) => (units.get(id) ?? 0) >= (needed.get(id) ?? 0) + (has(entry.code) ? 0 : Number(count) || 1),
+          );
+        const drop = stored.filter((entry) => has(entry.code) && !complete(entry));
+        const back = stored.filter((entry) => !has(entry.code) && complete(entry));
+        if (drop.length === 0 && back.length === 0) return;
+        // `/cart/update.js` con `discount` deja la lista que recibe: los códigos de otras apps siguen.
+        const writeCodes = async (list) => {
+          const sections = themeSections();
+          const body = { discount: list.join(",") };
+          if (sections.length > 0) {
+            body.sections = sections.join(",");
+            body.sections_url = window.location.pathname;
+          }
+          ownAddUntil = Date.now() + 4000;
+          const response = await fetch(`${cfg.root}cart/update.js`, {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json", Accept: "application/json" },
+            body: JSON.stringify(body),
+          });
+          const parsed = await response.json().catch(() => ({}));
+          if (!response.ok || parsed?.status || !Array.isArray(parsed?.items)) return null;
+          state.cart = fromRaw(parsed);
+          publishCart(parsed, parsed.sections);
+          return parsed;
+        };
+        const dropped = new Set(drop.map((entry) => entry.code.toUpperCase()));
+        const parsed = await writeCodes([...codes.filter((code) => !dropped.has(code.toUpperCase())), ...back.map((entry) => entry.code)]);
+        if (!parsed) return;
+        // Un código que volvió y Shopify no toma (ya se usó o venció) se olvida y sale del carrito: no
+        // se vuelve a probar.
+        const taken = (code) =>
+          (parsed.discount_codes ?? []).some(
+            (entry) => String(entry?.code ?? "").toUpperCase() === code.toUpperCase() && entry?.applicable !== false,
+          );
+        const lost = back.filter((entry) => !taken(entry.code));
+        if (lost.length > 0) {
+          saveComboCodes(token, stored.filter((entry) => !lost.includes(entry)));
+          const gone = new Set(lost.map((entry) => entry.code.toUpperCase()));
+          const left = (parsed.discount_codes ?? []).map((entry) => String(entry?.code ?? "")).filter(Boolean);
+          await writeCodes(left.filter((code) => !gone.has(code.toUpperCase())));
+        }
+      } catch {
+      } finally {
+        guarding = false;
+      }
+    };
+    return { consent, state, crossup, signals, resolveItem, canonicalCart, decide, takeOffer, takeVolume, redeem, writeAttributes, guardComboCodes };
   };
 
   // ───────────────────────── Los momentos ─────────────────────────
@@ -1365,7 +1484,8 @@
     const once = homeHere ? "__crossupHomeHere" : "__crossupMoments";
     if (window[once]) return;
     window[once] = true;
-    const { consent, state, crossup, signals, resolveItem, canonicalCart, decide, takeOffer, takeVolume, redeem, writeAttributes } = await boot();
+    const { consent, state, crossup, signals, resolveItem, canonicalCart, decide, takeOffer, takeVolume, redeem, writeAttributes, guardComboCodes } =
+      await boot();
     const placement = (name) => `${cfg.placement || "shopify"}-${name}`;
 
     // Quién escucha los cambios del carrito: cada momento saca lo que ya está adentro.
@@ -1501,12 +1621,13 @@
       if (settling || !pending) return;
       settling = true;
       try {
-        const [decisionId, units] = pending.split("|");
+        const [decisionId, units, combos, ids] = pending.split("|");
         if (!/^dec_[A-Za-z0-9_-]{1,64}$/.test(decisionId ?? "")) {
           await writeAttributes({ [PENDING_ATTRIBUTE]: "" });
           return;
         }
-        await redeem({ decision_id: decisionId }, { quantity: Number(units) || undefined, clear: PENDING_ATTRIBUTE });
+        const guard = ids ? comboGuard(ids.split("."), Math.max(1, Number(combos) || 1)) : null;
+        await redeem({ decision_id: decisionId }, { quantity: Number(units) || undefined, clear: PENDING_ATTRIBUTE, ...(guard ? { guard } : {}) });
       } finally {
         settling = false;
       }
@@ -1565,7 +1686,10 @@
           // En modo `code` el descuento del combo es un código para este carrito, por sus unidades: el
           // canje queda anotado con el cambio y se termina enseguida (o al volver, si la página se recarga).
           const offer = offerOf(decision);
-          const pending = offer?.mode === "code" && offer.type === "bundle" && decision.decision_id ? `${decision.decision_id}|${members.length * quantity}` : "";
+          const memberIds = members.map((member) => String(member.result.product?.item?.external_id ?? ""));
+          const guarded = memberIds.every((id) => /^\d{1,20}$/.test(id)) ? `|${quantity}|${memberIds.join(".")}` : "";
+          const pending =
+            offer?.mode === "code" && offer.type === "bundle" && decision.decision_id ? `${decision.decision_id}|${members.length * quantity}${guarded}` : "";
           let parsed;
           try {
             parsed = await swapLine(line, members, quantity, pending);
@@ -1607,10 +1731,15 @@
         expanding = false;
       }
     };
+    // Después de cada cambio: el combo que entró se arma, y el código de un combo que quedó incompleto
+    // sale (o vuelve, si el combo se completó otra vez). No corre mientras se arma o se canjea uno.
+    const guardIdle = () => (expanding || settling ? undefined : guardComboCodes());
     listeners.add(() => {
-      expandAnchors();
+      Promise.resolve(expandAnchors()).finally(guardIdle);
     });
-    expandAnchors().finally(() => settlePending());
+    expandAnchors()
+      .finally(() => settlePending())
+      .finally(guardIdle);
 
     // ── Combos, como en Tiendanube: una vista previa con la imagen del combo —la tarjeta de la home, la
     // de la ficha— y, al tocarla, un popup con los productos, sus atributos y el botón. Al agregar al
@@ -1905,7 +2034,9 @@
         }
         crossup.flush();
         // En modo `code`, el descuento del combo es un código para este carrito: se cierra cuando quedó.
-        const offer = takeOffer(decision, { quantity: picked.length + entries.filter((entry) => entry.member.role === "cart").length });
+        const taken = [...picked, ...entries.filter((entry) => entry.member.role === "cart")];
+        const guard = comboGuard(taken.map((entry) => entry.member.result.product?.item?.external_id));
+        const offer = takeOffer(decision, { quantity: taken.length, ...(guard ? { guard } : {}) });
         refresh();
         cta.disabled = true;
         cta.className = "cu-btn cu-btn--block cu-btn--done cu-cmodal__cta";
