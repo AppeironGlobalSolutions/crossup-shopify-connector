@@ -455,6 +455,14 @@ la oferta o no.
   compartirlo sirve para una compra.
 - **Shopify admite hasta 5 códigos por pedido.** El snippet suma el de la
   oferta a los que el comprador ya tenga.
+- **El código de un combo vale con el combo completo.** Shopify da el
+  porcentaje si hay tantas unidades de los productos del combo como pide el
+  código, no una de cada uno. Por eso el snippet guarda en el navegador con qué
+  productos se tomó cada código y, cuando el carrito cambia:
+  - si falta un producto del combo, saca el código (los de otras apps quedan);
+  - si el producto vuelve, lo vuelve a aplicar;
+  - una unidad de más de un producto del combo, con el combo completo, también
+    lleva el porcentaje: es cómo funciona un código de Shopify.
 - **La clave `spk_` es pública:** alguien técnico puede pedir un código sin
   pasar por el widget. Lo acotan cuatro cosas:
   - hace falta una decisión real de tu conexión;
