@@ -1433,11 +1433,14 @@
     let expanding = false;
     const expandAnchors = async () => {
       if (expanding || cfg.anchors === "off") return;
-      const lines = state.cart.items.filter(isAnchorLine);
-      if (lines.length === 0) return;
+      if (!state.cart.items.some(isAnchorLine)) return;
       expanding = true;
       try {
-        for (const line of lines) {
+        // Manda el carrito de la tienda, no el del último evento: otra app (un regalo, el carrito
+        // lateral) puede publicar uno viejo, todavía con la línea del combo que ya se cambió. Con
+        // ese, el combo se agregaba dos veces.
+        state.cart = await readCart();
+        for (const line of state.cart.items.filter(isAnchorLine)) {
           const quantity = Math.max(1, Number(line.quantity) || 1);
           const answer = await anchorDecision(String(line.sku));
           // Sin respuesta (la API caída, la red) la línea queda: el próximo cambio del carrito reintenta.
@@ -1451,17 +1454,22 @@
             toast("Este combo ya no está disponible: lo sacamos de tu carrito.");
             continue;
           }
+          // Primero sale la línea del combo y después entran sus productos. Si no se puede sacar, no
+          // se agrega nada (el próximo cambio del carrito reintenta): el combo nunca queda dos veces.
+          let removed;
+          try {
+            removed = await removeLine(line);
+          } catch {
+            continue;
+          }
           let parsed;
           try {
             parsed = await addLines(members.map((member) => ({ id: member.variant.external_id, quantity })));
           } catch {
-            await removeLine(line).then(added).catch(() => undefined);
+            await added(removed);
             toast("Un producto del combo no tiene stock: sacamos el combo de tu carrito.");
             continue;
           }
-          try {
-            parsed = await removeLine(line);
-          } catch {}
           await added(parsed);
           // Una señal por producto, todas en el mismo envío: el combo se tomó.
           for (const member of members) {
@@ -2050,8 +2058,9 @@
         if (Date.now() < ownAddUntil || document.querySelector(".cu-modal")) return;
         const product = event.detail?.product;
         const line = Array.isArray(product?.items) ? product.items[0] : product;
-        // El producto de un combo no dispara el popup: se cambia por sus productos (ADR 0035).
-        if (isAnchorLine(line)) return;
+        // El producto de un combo no dispara el popup: se cambia por sus productos (ADR 0035). Según
+        // el tema, el evento trae la línea agregada o el producto con sus variantes.
+        if (isAnchorLine(line) || (Array.isArray(product?.variants) && product.variants.some(isAnchorLine))) return;
         const hold = holdDrawer();
         // Si la decisión tarda, el carrito lateral se abre igual y el popup no sale.
         const timer = setTimeout(() => hold.release(true), Number(cfg.popupTimeout) || 3000);
